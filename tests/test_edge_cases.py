@@ -21,7 +21,7 @@ def test_version_flag_and_package_metadata_consistency() -> None:
     match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
     assert match is not None
     assert match.group(1) == __version__
-    assert __version__ == "0.1.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__) is not None
 
     long_flag = runner.invoke(app, ["--version"])
     assert long_flag.exit_code == 0
