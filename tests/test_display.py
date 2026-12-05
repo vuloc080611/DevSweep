@@ -1,5 +1,6 @@
 """Unit tests for DevSweep Rich display components."""
 
+import json
 import re
 import sys
 from datetime import datetime, timezone
@@ -13,6 +14,8 @@ from devsweep.display import (
     FOLDER_TYPE_STYLES,
     confirm_deletion,
     deletion_progress,
+    format_docker_results_json,
+    format_scan_results_json,
     get_console,
     get_folder_style,
     parse_index_tokens,
@@ -23,7 +26,13 @@ from devsweep.display import (
     show_error,
     show_scan_results,
 )
-from devsweep.models import DeleteResult, FolderType, ScanResult
+from devsweep.models import (
+    DeleteResult,
+    DockerResource,
+    DockerResourceType,
+    FolderType,
+    ScanResult,
+)
 
 ANSI_COLOR_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -245,3 +254,31 @@ def test_deletion_progress_and_show_delete_summary(tmp_path: Path) -> None:
     assert "Access denied" in output
     assert "[Skipped]" in output
     assert "Outside scope" in output
+
+
+def test_format_scan_and_docker_results_json(tmp_path: Path) -> None:
+    """Verify JSON formatters emit valid, sorted payloads with total reclaimable bytes."""
+    now = datetime(2026, 12, 5, 10, 0, 0, tzinfo=timezone.utc)
+    small = ScanResult(tmp_path / "Dự án" / ".venv", 512, FolderType.VENV, now)
+    large = ScanResult(tmp_path / "web" / "node_modules", 2048, FolderType.NODE_MODULES, now)
+
+    scan_payload = json.loads(format_scan_results_json([small, large], targets=[tmp_path]))
+    assert scan_payload["targets"] == [str(tmp_path)]
+    assert scan_payload["count"] == 2
+    assert scan_payload["total_reclaimable_bytes"] == 2560
+    assert scan_payload["total_reclaimable_human"] == "2.5 KB"
+    assert [item["folder_type"] for item in scan_payload["items"]] == ["node_modules", "venv"]
+    assert scan_payload["items"][0]["size_bytes"] == 2048
+    assert scan_payload["items"][1]["path"] == str(small.path)
+    assert scan_payload["items"][0]["modified_time"] == now.isoformat()
+
+    docker_items = [
+        DockerResource("sha256:abc", "<none>:<none>", DockerResourceType.IMAGE, 4096, "2d ago"),
+        DockerResource("ctr1", "old_api", DockerResourceType.CONTAINER, 1024, "Exited"),
+    ]
+    docker_payload = json.loads(format_docker_results_json(docker_items))
+    assert docker_payload["count"] == 2
+    assert docker_payload["total_reclaimable_bytes"] == 5120
+    assert docker_payload["total_reclaimable_human"] == "5 KB"
+    assert docker_payload["resources"][0]["resource_id"] == "sha256:abc"
+    assert docker_payload["resources"][1]["resource_type"] == "container"

@@ -18,6 +18,8 @@ from devsweep.display import (
     confirm_docker_deletion,
     deletion_progress,
     docker_clean_progress,
+    format_docker_results_json,
+    format_scan_results_json,
     get_console,
     get_icon,
     multi_path_scan_progress,
@@ -96,6 +98,8 @@ def _run_scan(
     exclude: list[str] | None,
     ignore_file: Path | None,
     console: Console,
+    *,
+    quiet: bool = False,
 ) -> tuple[list[Path], Path | None, list[ScanResult]]:
     """Validate target directories, handle smart home scan, and return discovered items."""
     raw_paths = paths if paths else [Path(".")]
@@ -131,29 +135,38 @@ def _run_scan(
     requested_home = any(
         os.path.normcase(str(resolve_user_path(p))) == home_norm for p in raw_paths
     )
-    if requested_home:
-        show_smart_home_notice(expanded_roots, used_common_home, console=console)
-
-    if len(expanded_roots) > 1:
-        with multi_path_scan_progress(len(expanded_roots), console) as on_root_progress:
-            results = scan_paths(
-                raw_paths,
-                max_depth=max_depth,
-                exclude_patterns=exclude or (),
-                ignore_file=ignore_file,
-                smart_home=True,
-                on_root_progress=on_root_progress,
-            )
+    if quiet:
+        results = scan_paths(
+            raw_paths,
+            max_depth=max_depth,
+            exclude_patterns=exclude or (),
+            ignore_file=ignore_file,
+            smart_home=True,
+        )
     else:
-        label = expanded_roots[0].name or str(expanded_roots[0])
-        with scanning_spinner(console, message=f"Scanning {label}..."):
-            results = scan_paths(
-                raw_paths,
-                max_depth=max_depth,
-                exclude_patterns=exclude or (),
-                ignore_file=ignore_file,
-                smart_home=True,
-            )
+        if requested_home:
+            show_smart_home_notice(expanded_roots, used_common_home, console=console)
+
+        if len(expanded_roots) > 1:
+            with multi_path_scan_progress(len(expanded_roots), console) as on_root_progress:
+                results = scan_paths(
+                    raw_paths,
+                    max_depth=max_depth,
+                    exclude_patterns=exclude or (),
+                    ignore_file=ignore_file,
+                    smart_home=True,
+                    on_root_progress=on_root_progress,
+                )
+        else:
+            label = expanded_roots[0].name or str(expanded_roots[0])
+            with scanning_spinner(console, message=f"Scanning {label}..."):
+                results = scan_paths(
+                    raw_paths,
+                    max_depth=max_depth,
+                    exclude_patterns=exclude or (),
+                    ignore_file=ignore_file,
+                    smart_home=True,
+                )
 
     single_base = expanded_roots[0] if len(expanded_roots) == 1 else None
     return expanded_roots, single_base, results
@@ -204,6 +217,7 @@ def version(
         "  devsweep scan .\n\n"
         "  devsweep scan ./web ./api --max-depth 2\n\n"
         "  devsweep scan ~ --exclude '*backup*' --dry-run\n\n"
+        "  devsweep scan ./workspace --json\n\n"
         "  devsweep scan ./workspace --no-color"
     )
 )
@@ -245,6 +259,13 @@ def scan(
             help="Preview cleanable folders without deleting anything.",
         ),
     ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Output scan results as machine-readable JSON.",
+        ),
+    ] = False,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -252,7 +273,7 @@ def scan(
 ) -> None:
     """Scan one or more directories and display cleanable folders."""
     active_console = _resolve_console(ctx, no_color=no_color)
-    if dry_run:
+    if dry_run and not json_output:
         show_dry_run_banner(active_console)
 
     expanded_roots, single_base, results = _run_scan(
@@ -261,7 +282,12 @@ def scan(
         exclude=exclude,
         ignore_file=ignore_file,
         console=active_console,
+        quiet=json_output,
     )
+    if json_output:
+        typer.echo(format_scan_results_json(results, targets=expanded_roots))
+        return
+
     show_scan_results(
         results,
         console=active_console,
@@ -424,6 +450,7 @@ def _ensure_docker_available(console: Console) -> None:
     epilog=(
         "Examples:\n\n"
         "  devsweep docker scan\n\n"
+        "  devsweep docker scan --json\n\n"
         "  devsweep docker scan --dry-run\n\n"
         "  devsweep docker scan --no-color"
     ),
@@ -438,6 +465,13 @@ def docker_scan(
             help="Preview unused Docker resources without removing anything.",
         ),
     ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Output unused Docker resources as machine-readable JSON.",
+        ),
+    ] = False,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -445,10 +479,15 @@ def docker_scan(
 ) -> None:
     """List unused Docker dangling images, stopped containers, volumes, and build cache."""
     active_console = _resolve_console(ctx, no_color=no_color)
-    if dry_run:
+    if dry_run and not json_output:
         show_dry_run_banner(active_console)
 
     _ensure_docker_available(active_console)
+    if json_output:
+        resources = scan_docker_resources()
+        typer.echo(format_docker_results_json(resources))
+        return
+
     with scanning_spinner(active_console, message="Scanning Docker resources..."):
         resources = scan_docker_resources()
 

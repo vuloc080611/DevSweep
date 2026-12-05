@@ -236,3 +236,28 @@ def test_cli_docker_commands_when_unavailable_and_available(
     )
     assert interactive_res.exit_code == 0
     assert "Cleaned: 1 resource(s)" in interactive_res.stdout
+
+
+def test_cli_docker_scan_json_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify `devsweep docker scan --json` emits pure JSON suitable for jq/CI piping."""
+    sample_resources = [
+        DockerResource(
+            "sha256:aaa", "<none>:<none> (aaa)", DockerResourceType.IMAGE, 2048, "1w ago"
+        ),
+        DockerResource("ctr1", "stopped_api", DockerResourceType.CONTAINER, 1024, "Exited"),
+    ]
+    monkeypatch.setattr("devsweep.cli.check_docker_available", lambda: (True, None))
+    monkeypatch.setattr("devsweep.cli.scan_docker_resources", lambda: sample_resources)
+
+    res = runner.invoke(app, ["docker", "scan", "--dry-run", "--json"])
+    assert res.exit_code == 0
+    assert "\x1b[" not in res.stdout
+    payload = json.loads(res.stdout)
+    assert payload["count"] == 2
+    assert payload["total_reclaimable_bytes"] == 3072
+    assert payload["total_reclaimable_human"] == "3 KB"
+    assert len(payload["resources"]) == 2
+    assert payload["resources"][0]["resource_id"] == "sha256:aaa"
+    assert payload["resources"][0]["resource_type"] == "image"
+    assert payload["resources"][1]["name"] == "stopped_api"
+    assert payload["resources"][1]["size_bytes"] == 1024

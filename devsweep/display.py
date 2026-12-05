@@ -1,5 +1,6 @@
 """Rich terminal UI formatting, tables, progress indicators, and prompts."""
 
+import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -852,3 +853,52 @@ def show_error(
             expand=False,
         )
     )
+
+
+def format_scan_results_json(
+    results: Sequence[ScanResult],
+    targets: Sequence[Path] | None = None,
+) -> str:
+    """Serialize discovered folder scan results into a deterministic JSON payload."""
+    ordered = sort_scan_results(results)
+    total_reclaimable = sum(item.size_bytes for item in ordered)
+    payload: dict[str, object] = {
+        "targets": [str(target) for target in targets] if targets is not None else [],
+        "count": len(ordered),
+        "total_reclaimable_bytes": total_reclaimable,
+        "total_reclaimable_human": format_size(total_reclaimable),
+        "items": [
+            {
+                "path": str(item.path),
+                "folder_type": _format_folder_type(item.folder_type),
+                "size_bytes": item.size_bytes,
+                "size_human": format_size(item.size_bytes),
+                "modified_time": item.modified_time.isoformat(),
+            }
+            for item in ordered
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_docker_results_json(resources: Sequence[DockerResource]) -> str:
+    """Serialize unused Docker scan results into a deterministic JSON payload."""
+    ordered = list(resources)
+    total_reclaimable = sum(item.size_bytes for item in ordered)
+    payload: dict[str, object] = {
+        "count": len(ordered),
+        "total_reclaimable_bytes": total_reclaimable,
+        "total_reclaimable_human": format_size(total_reclaimable),
+        "resources": [
+            {
+                "resource_id": item.resource_id,
+                "name": item.name,
+                "resource_type": item.resource_type.value,
+                "size_bytes": item.size_bytes,
+                "size_human": format_size(item.size_bytes),
+                "status": item.status,
+            }
+            for item in ordered
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
