@@ -41,6 +41,11 @@ def test_get_folder_style_mapping() -> None:
         FolderType.NUXT,
         FolderType.COVERAGE,
         FolderType.PYTEST_CACHE,
+        FolderType.GRADLE,
+        FolderType.TURBO,
+        FolderType.PARCEL_CACHE,
+        FolderType.MYPY_CACHE,
+        FolderType.RUFF_CACHE,
     ]
     for folder_type in cleanable_types:
         assert folder_type in FOLDER_TYPE_STYLES

@@ -20,6 +20,11 @@ class FolderType(str, Enum):
     NUXT = ".nuxt"
     COVERAGE = "coverage"
     PYTEST_CACHE = ".pytest_cache"
+    GRADLE = ".gradle"
+    TURBO = ".turbo"
+    PARCEL_CACHE = ".parcel-cache"
+    MYPY_CACHE = ".mypy_cache"
+    RUFF_CACHE = ".ruff_cache"
     OTHER = "other"
 
 

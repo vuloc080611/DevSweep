@@ -84,6 +84,11 @@ def test_calculate_dir_size_handles_permission_error(
         (".nuxt", FolderType.NUXT),
         ("coverage", FolderType.COVERAGE),
         (".pytest_cache", FolderType.PYTEST_CACHE),
+        (".gradle", FolderType.GRADLE),
+        (".turbo", FolderType.TURBO),
+        (".parcel-cache", FolderType.PARCEL_CACHE),
+        (".mypy_cache", FolderType.MYPY_CACHE),
+        (".ruff_cache", FolderType.RUFF_CACHE),
     ],
 )
 def test_classify_and_is_cleanable_all_folder_types(
