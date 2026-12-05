@@ -1,7 +1,7 @@
 # 🧹 DevSweep
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
+[![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Built with Typer & Rich](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple.svg)](https://typer.tiangolo.com/)
@@ -38,7 +38,7 @@
 - **Python 3.10+**
 - Optional: **Docker CLI** (only required for `devsweep docker ...` commands)
 
-### Install from PyPI *(once published)*
+### Install from PyPI (Recommended)
 
 ```bash
 pip install devsweep-cli
