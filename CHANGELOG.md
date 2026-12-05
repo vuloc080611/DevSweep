@@ -4,6 +4,12 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-05
+
+### Fixed
+- **PyPI Project Page Assets & Links**: Replaced relative `README.md` paths (`assets/demo.gif`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`) with absolute GitHub URLs so the animated demo GIF and documentation links render properly on `pypi.org/project/devsweep-cli/`.
+- **PyPI Badge & Install Section**: Updated `README.md` with the live PyPI version badge and `pip install devsweep-cli` as the recommended installation method.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

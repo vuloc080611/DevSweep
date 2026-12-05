@@ -3,7 +3,7 @@
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/vuloc080611/DevSweep/blob/main/LICENSE)
 [![Built with Typer & Rich](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple.svg)](https://typer.tiangolo.com/)
 
 **DevSweep** is a fast, safe, cross-platform Python CLI that scans your workspaces and reclaims gigabytes of disk space from forgotten build artifacts, dependency folders (`node_modules`, `.venv`, `target`, `.next`, `__pycache__`, …), and unused Docker resources — with built-in dry-run previews, interactive selection, `.devsweepignore` rules, and strict safety guardrails.
@@ -13,7 +13,7 @@
 ## Demo
 
 <p align="center">
-  <img src="assets/demo.gif" alt="DevSweep CLI Demo" width="760" />
+  <img src="https://raw.githubusercontent.com/vuloc080611/DevSweep/main/assets/demo.gif" alt="DevSweep CLI Demo" width="760" />
 </p>
 
 ---
@@ -204,10 +204,10 @@ packages/**/legacy
 
 ## Contributing
 
-Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test commands, and commit guidelines, and [SECURITY.md](SECURITY.md) for reporting safety or security issues.
+Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](https://github.com/vuloc080611/DevSweep/blob/main/CONTRIBUTING.md) for development setup, test commands, and commit guidelines, and [SECURITY.md](https://github.com/vuloc080611/DevSweep/blob/main/SECURITY.md) for reporting safety or security issues.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](https://github.com/vuloc080611/DevSweep/blob/main/LICENSE).
