@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "devsweep-cli"
-version = "0.2.1"
+version = "0.3.0"
 description = "CLI tool to scan and safely clean developer build artifacts, dependencies, caches, and unused Docker resources."
 readme = "README.md"
 license = { text = "MIT" }

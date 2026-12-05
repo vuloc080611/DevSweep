@@ -98,6 +98,9 @@ devsweep scan ./projects --dry-run --no-color
 
 # Machine-readable JSON output for jq, CI pipelines, or dashboards
 devsweep scan ./projects --json | jq '.total_reclaimable_bytes'
+
+# Filter by specific artifact types (repeatable or comma-separated)
+devsweep scan ./projects --type node_modules --type pycache
 ```
 
 ### Cleaning Folders Safely
@@ -114,6 +117,9 @@ devsweep clean ./web ./api --exclude legacy --interactive
 
 # Non-interactive cleanup (skips confirmation prompt)
 devsweep clean ./projects --yes
+
+# Clean only specific artifact categories
+devsweep clean ./projects --type node_modules --type __pycache__ --yes
 ```
 
 ### Cleaning Unused Docker Resources
@@ -165,6 +171,7 @@ devsweep docker clean --yes
 | :--- | :---: | :--- | :--- |
 | `--max-depth INT` | `-d` | `scan`, `clean` | Maximum directory depth to descend (`0` scans nothing inside root) |
 | `--exclude PATTERN` | `-e` | `scan`, `clean` | Exclude matching folder name or relative glob pattern (repeatable) |
+| `--type CATEGORY` | `-t` | `scan`, `clean` | Filter by artifact category, e.g. `node_modules`, `pycache`, `venv` (repeatable or comma-separated) |
 | `--ignore-file PATH` | | `scan`, `clean` | Use a custom ignore file instead of auto-discovered `.devsweepignore` |
 | `--dry-run` | `-n` | `scan`, `clean`, `docker` | Show what would be targeted without deleting anything |
 | `--json` | | `scan`, `docker scan` | Emit pure machine-readable JSON (suppresses spinners and banners) |

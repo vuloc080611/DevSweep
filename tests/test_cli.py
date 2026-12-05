@@ -338,3 +338,41 @@ def test_cli_scan_json_output_and_empty_state(tmp_path: Path) -> None:
     assert payload["items"][0]["size_bytes"] == 3072
     assert payload["items"][1]["folder_type"] == "venv"
     assert payload["items"][1]["size_bytes"] == 1024
+
+
+def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
+    """Verify repeatable `--type` filters work on scan, scan --json, and clean."""
+    nm = tmp_path / "web" / "node_modules"
+    pycache = tmp_path / "api" / "__pycache__"
+    dist = tmp_path / "web" / "dist"
+    venv = tmp_path / "api" / ".venv"
+    for p in (nm, pycache, dist, venv):
+        p.mkdir(parents=True)
+    (nm / "pkg.js").write_bytes(b"a" * 1024)
+    (pycache / "mod.pyc").write_bytes(b"b" * 512)
+    (dist / "out.js").write_bytes(b"c" * 2048)
+
+    scan_res = runner.invoke(
+        app,
+        ["scan", str(tmp_path), "--type", "node_modules", "--type", "pycache", "--json"],
+    )
+    assert scan_res.exit_code == 0
+    payload = json.loads(scan_res.stdout)
+    assert payload["count"] == 2
+    assert {item["folder_type"] for item in payload["items"]} == {"node_modules", "__pycache__"}
+
+    clean_res = runner.invoke(
+        app,
+        ["clean", str(tmp_path), "-t", "pycache,dist", "--yes"],
+    )
+    assert clean_res.exit_code == 0
+    assert "Deleted: 2 folder(s)" in clean_res.stdout
+    assert not pycache.exists()
+    assert not dist.exists()
+    assert nm.exists()
+    assert venv.exists()
+
+    bad_res = runner.invoke(app, ["scan", str(tmp_path), "--type", "invalid_category"])
+    assert bad_res.exit_code == 1
+    assert "Unknown folder type" in bad_res.stdout
+    assert "Hint:" in bad_res.stdout

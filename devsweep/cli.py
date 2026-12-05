@@ -41,7 +41,7 @@ from devsweep.docker import (
     scan_docker_resources,
 )
 from devsweep.models import ScanResult
-from devsweep.scanner import expand_scan_roots, scan_paths
+from devsweep.scanner import expand_scan_roots, parse_folder_types, scan_paths
 from devsweep.utils import resolve_user_path
 
 app = typer.Typer(
@@ -99,11 +99,22 @@ def _run_scan(
     ignore_file: Path | None,
     console: Console,
     *,
+    folder_types: list[str] | None = None,
     quiet: bool = False,
 ) -> tuple[list[Path], Path | None, list[ScanResult]]:
     """Validate target directories, handle smart home scan, and return discovered items."""
     raw_paths = paths if paths else [Path(".")]
     home_norm = os.path.normcase(str(Path.home().expanduser().resolve()))
+
+    try:
+        parsed_types = parse_folder_types(folder_types)
+    except ValueError as exc:
+        show_error(
+            str(exc),
+            console=console,
+            hint="Use repeatable --type values such as: --type node_modules --type pycache.",
+        )
+        raise typer.Exit(code=1) from exc
 
     if ignore_file is not None:
         resolved_ignore = ignore_file.expanduser()
@@ -142,6 +153,7 @@ def _run_scan(
             exclude_patterns=exclude or (),
             ignore_file=ignore_file,
             smart_home=True,
+            folder_types=parsed_types,
         )
     else:
         if requested_home:
@@ -156,6 +168,7 @@ def _run_scan(
                     ignore_file=ignore_file,
                     smart_home=True,
                     on_root_progress=on_root_progress,
+                    folder_types=parsed_types,
                 )
         else:
             label = expanded_roots[0].name or str(expanded_roots[0])
@@ -166,6 +179,7 @@ def _run_scan(
                     exclude_patterns=exclude or (),
                     ignore_file=ignore_file,
                     smart_home=True,
+                    folder_types=parsed_types,
                 )
 
     single_base = expanded_roots[0] if len(expanded_roots) == 1 else None
@@ -217,6 +231,7 @@ def version(
         "  devsweep scan .\n\n"
         "  devsweep scan ./web ./api --max-depth 2\n\n"
         "  devsweep scan ~ --exclude '*backup*' --dry-run\n\n"
+        "  devsweep scan ./workspace --type node_modules --type pycache\n\n"
         "  devsweep scan ./workspace --json\n\n"
         "  devsweep scan ./workspace --no-color"
     )
@@ -242,6 +257,17 @@ def scan(
             "--exclude",
             "-e",
             help="Directory name or glob pattern to exclude (can be repeated).",
+        ),
+    ] = None,
+    folder_types: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--type",
+            "-t",
+            help=(
+                "Only include specific artifact types (repeatable or comma-separated, "
+                "e.g. --type node_modules --type pycache)."
+            ),
         ),
     ] = None,
     ignore_file: Annotated[
@@ -282,6 +308,7 @@ def scan(
         exclude=exclude,
         ignore_file=ignore_file,
         console=active_console,
+        folder_types=folder_types,
         quiet=json_output,
     )
     if json_output:
@@ -301,6 +328,7 @@ def scan(
         "Examples:\n\n"
         "  devsweep clean . --dry-run\n\n"
         "  devsweep clean ./web ./api --max-depth 2 --interactive\n\n"
+        "  devsweep clean ./workspace --type node_modules --type pycache --yes\n\n"
         "  devsweep clean ./projects --exclude vendor --yes"
     )
 )
@@ -325,6 +353,17 @@ def clean(
             "--exclude",
             "-e",
             help="Directory name or glob pattern to exclude (can be repeated).",
+        ),
+    ] = None,
+    folder_types: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--type",
+            "-t",
+            help=(
+                "Only clean specific artifact types (repeatable or comma-separated, "
+                "e.g. --type node_modules --type pycache)."
+            ),
         ),
     ] = None,
     ignore_file: Annotated[
@@ -374,6 +413,7 @@ def clean(
         exclude=exclude,
         ignore_file=ignore_file,
         console=active_console,
+        folder_types=folder_types,
     )
 
     if not results:

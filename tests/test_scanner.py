@@ -14,6 +14,7 @@ from devsweep.scanner import (
     classify_folder,
     get_smart_home_roots,
     is_cleanable_folder,
+    parse_folder_types,
     scan_directory,
     scan_paths,
     summarize_scan,
@@ -370,3 +371,40 @@ def test_scan_directory_detects_additional_cache_dirs(tmp_path: Path) -> None:
     for folder, (expected_type, expected_size) in targets.items():
         assert by_path[folder].folder_type == expected_type
         assert by_path[folder].size_bytes == expected_size
+
+
+def test_parse_folder_types_supports_aliases_commas_and_rejects_invalid() -> None:
+    """Verify parse_folder_types resolves canonical names, aliases, commas, and errors."""
+    assert parse_folder_types(None) is None
+    assert parse_folder_types([]) is None
+    assert parse_folder_types(["node_modules", "pycache"]) == {
+        FolderType.NODE_MODULES,
+        FolderType.PYCACHE,
+    }
+    assert parse_folder_types([".venv,ruff_cache,NEXT", "gradle"]) == {
+        FolderType.VENV,
+        FolderType.RUFF_CACHE,
+        FolderType.NEXT,
+        FolderType.GRADLE,
+    }
+
+    with pytest.raises(ValueError, match="Unknown folder type"):
+        parse_folder_types(["node_modules", "not_a_real_type"])
+
+
+def test_scan_directory_filters_by_folder_types_and_preserves_pruning(tmp_path: Path) -> None:
+    """Verify folder_types filter returns only matching types without descending into skipped ones."""
+    nm = tmp_path / "web" / "node_modules"
+    venv = tmp_path / "api" / ".venv"
+    venv_inner_pycache = venv / "lib" / "__pycache__"
+    app_pycache = tmp_path / "api" / "app" / "__pycache__"
+    dist = tmp_path / "web" / "dist"
+
+    for p in (nm, venv_inner_pycache, app_pycache, dist):
+        p.mkdir(parents=True)
+
+    results = scan_directory(
+        tmp_path,
+        folder_types={FolderType.NODE_MODULES, FolderType.PYCACHE},
+    )
+    assert {item.path for item in results} == {nm, app_pycache}

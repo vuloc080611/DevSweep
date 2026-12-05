@@ -4,7 +4,10 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.1] - 2026-12-05
+## [0.3.0] - 2026-12-05
+
+### Added
+- **Artifact Type Filtering (`#5`)**: Added repeatable/comma-separated `--type` (`-t`) flag to `devsweep scan` and `devsweep clean` (e.g. `--type node_modules --type pycache`), supporting canonical names and friendly aliases while preserving nested folder pruning.
 
 ### Fixed
 - **PyPI Project Page Assets & Links**: Replaced relative `README.md` paths (`assets/demo.gif`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`) with absolute GitHub URLs so the animated demo GIF and documentation links render properly on `pypi.org/project/devsweep-cli/`.

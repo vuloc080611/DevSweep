@@ -65,6 +65,69 @@ _CLEANABLE_FOLDER_MAP: dict[str, FolderType] = {
     ".ruff_cache": FolderType.RUFF_CACHE,
 }
 
+SUPPORTED_FOLDER_TYPES: tuple[FolderType, ...] = (
+    FolderType.NODE_MODULES,
+    FolderType.VENV,
+    FolderType.RUST_TARGET,
+    FolderType.DIST,
+    FolderType.BUILD,
+    FolderType.PYCACHE,
+    FolderType.NEXT,
+    FolderType.NUXT,
+    FolderType.COVERAGE,
+    FolderType.PYTEST_CACHE,
+    FolderType.GRADLE,
+    FolderType.TURBO,
+    FolderType.PARCEL_CACHE,
+    FolderType.MYPY_CACHE,
+    FolderType.RUFF_CACHE,
+)
+
+_FOLDER_TYPE_ALIASES: dict[str, FolderType] = {
+    **{ft.value.lower(): ft for ft in SUPPORTED_FOLDER_TYPES},
+    **{name.lower(): ft for name, ft in _CLEANABLE_FOLDER_MAP.items()},
+    "rust_target": FolderType.RUST_TARGET,
+    "pycache": FolderType.PYCACHE,
+    "next": FolderType.NEXT,
+    "nuxt": FolderType.NUXT,
+    "pytest_cache": FolderType.PYTEST_CACHE,
+    "gradle": FolderType.GRADLE,
+    "turbo": FolderType.TURBO,
+    "parcel-cache": FolderType.PARCEL_CACHE,
+    "parcel_cache": FolderType.PARCEL_CACHE,
+    "mypy_cache": FolderType.MYPY_CACHE,
+    "ruff_cache": FolderType.RUFF_CACHE,
+}
+
+
+def parse_folder_types(raw_types: Sequence[str] | None) -> set[FolderType] | None:
+    """Parse CLI `--type` values (repeatable or comma-separated) into a set of FolderType."""
+    if not raw_types:
+        return None
+
+    parsed: set[FolderType] = set()
+    invalid: list[str] = []
+
+    for raw_item in raw_types:
+        for token in raw_item.split(","):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            matched = _FOLDER_TYPE_ALIASES.get(cleaned.lower())
+            if matched is None:
+                invalid.append(cleaned)
+            else:
+                parsed.add(matched)
+
+    if invalid:
+        supported_list = ", ".join(ft.value for ft in SUPPORTED_FOLDER_TYPES)
+        bad_str = ", ".join(invalid)
+        raise ValueError(
+            f"Unknown folder type(s): {bad_str}. Supported types: {supported_list}"
+        )
+
+    return parsed or None
+
 _VENV_MARKERS: tuple[tuple[str, ...], ...] = (
     ("pyvenv.cfg",),
     ("Scripts", "python.exe"),
@@ -161,6 +224,7 @@ def _walk_subdirectories(
     matcher: IgnoreMatcher,
     results: list[ScanResult],
     skipped_errors: list[tuple[Path, str]] | None = None,
+    allowed_types: set[FolderType] | None = None,
 ) -> None:
     """Walk directories in streaming scandir passes with depth and ignore pruning."""
     # Stop descending once max_depth is reached (depth=0 means scan children at depth=1).
@@ -185,20 +249,23 @@ def _walk_subdirectories(
 
                     folder_type = _classify_dir_entry(entry)
                     if folder_type is not None:
-                        mtime = entry.stat(follow_symlinks=False).st_mtime
-                        dir_size = _calculate_dir_size_str(entry.path)
-                        if dir_size is None:
-                            if skipped_errors is not None:
-                                skipped_errors.append((Path(entry.path), "Permission denied"))
-                            continue
-                        results.append(
-                            ScanResult(
-                                path=Path(entry.path),
-                                size_bytes=dir_size,
-                                folder_type=folder_type,
-                                modified_time=datetime.fromtimestamp(mtime, tz=timezone.utc),
+                        if allowed_types is None or folder_type in allowed_types:
+                            mtime = entry.stat(follow_symlinks=False).st_mtime
+                            dir_size = _calculate_dir_size_str(entry.path)
+                            if dir_size is None:
+                                if skipped_errors is not None:
+                                    skipped_errors.append(
+                                        (Path(entry.path), "Permission denied")
+                                    )
+                                continue
+                            results.append(
+                                ScanResult(
+                                    path=Path(entry.path),
+                                    size_bytes=dir_size,
+                                    folder_type=folder_type,
+                                    modified_time=datetime.fromtimestamp(mtime, tz=timezone.utc),
+                                )
                             )
-                        )
                         # Prune traversal inside cleanable folders to prevent double counting.
                         continue
 
@@ -210,6 +277,7 @@ def _walk_subdirectories(
                         matcher,
                         results,
                         skipped_errors,
+                        allowed_types,
                     )
                 except (PermissionError, OSError) as exc:
                     if skipped_errors is not None:
@@ -296,6 +364,7 @@ def scan_directory(
     ignore_file: Path | None = None,
     ignore_matcher: IgnoreMatcher | None = None,
     extra_default_ignores: Sequence[str] = (),
+    folder_types: set[FolderType] | None = None,
 ) -> list[ScanResult]:
     """Scan a single directory recursively for cleanable developer folders."""
     if max_depth is not None and max_depth < 0:
@@ -323,6 +392,7 @@ def scan_directory(
         max_depth,
         matcher,
         results,
+        allowed_types=folder_types,
     )
     results.sort(key=lambda item: item.path)
     return results
@@ -338,6 +408,7 @@ def scan_paths(
     smart_home: bool = True,
     home_dir: Path | None = None,
     on_root_progress: Callable[[Path, int, int], None] | None = None,
+    folder_types: set[FolderType] | None = None,
 ) -> list[ScanResult]:
     """Scan multiple root paths and deduplicate discovered cleanable folders."""
     if max_depth is not None and max_depth < 0:
@@ -391,6 +462,7 @@ def scan_paths(
             use_default_ignores=use_default_ignores,
             ignore_file=ignore_file,
             extra_default_ignores=extra_defaults,
+            folder_types=folder_types,
         ):
             norm_key = os.path.normcase(str(item.path.resolve()))
             if norm_key not in seen_items:
