@@ -1,5 +1,6 @@
 """Smoke and command tests for the DevSweep CLI."""
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -305,3 +306,35 @@ def test_cli_clean_empty_directory(tmp_path: Path) -> None:
     result = runner.invoke(app, ["clean", str(tmp_path)])
     assert result.exit_code == 0
     assert "No cleanable folders found" in result.stdout
+
+
+def test_cli_scan_json_output_and_empty_state(tmp_path: Path) -> None:
+    """Verify `devsweep scan --json` emits pure machine-readable JSON without Rich banners."""
+    empty_res = runner.invoke(app, ["scan", str(tmp_path), "--json"])
+    assert empty_res.exit_code == 0
+    empty_payload = json.loads(empty_res.stdout)
+    assert empty_payload["count"] == 0
+    assert empty_payload["total_reclaimable_bytes"] == 0
+    assert empty_payload["items"] == []
+
+    nm = tmp_path / "web" / "node_modules"
+    venv = tmp_path / "api" / ".venv"
+    nm.mkdir(parents=True)
+    venv.mkdir(parents=True)
+    (nm / "bundle.js").write_bytes(b"a" * 3072)
+    (venv / "pyvenv.cfg").write_bytes(b"b" * 1024)
+
+    res = runner.invoke(app, ["scan", str(tmp_path), "--dry-run", "--json"])
+    assert res.exit_code == 0
+    assert "\x1b[" not in res.stdout
+    payload = json.loads(res.stdout)
+    assert payload["targets"] == [str(tmp_path.resolve())]
+    assert payload["count"] == 2
+    assert payload["total_reclaimable_bytes"] == 4096
+    assert payload["total_reclaimable_human"] == "4 KB"
+    assert len(payload["items"]) == 2
+    assert payload["items"][0]["path"] == str(nm.resolve())
+    assert payload["items"][0]["folder_type"] == "node_modules"
+    assert payload["items"][0]["size_bytes"] == 3072
+    assert payload["items"][1]["folder_type"] == "venv"
+    assert payload["items"][1]["size_bytes"] == 1024

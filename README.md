@@ -89,6 +89,9 @@ devsweep scan ~
 
 # Preview scan with dry-run notice or plain text output (CI-friendly)
 devsweep scan ./projects --dry-run --no-color
+
+# Machine-readable JSON output for jq, CI pipelines, or dashboards
+devsweep scan ./projects --json | jq '.total_reclaimable_bytes'
 ```
 
 ### Cleaning Folders Safely
@@ -112,6 +115,9 @@ devsweep clean ./projects --yes
 ```bash
 # List dangling images, stopped containers, unused volumes, and reclaimable build cache
 devsweep docker scan
+
+# Export unused Docker resources as JSON
+devsweep docker scan --json
 
 # Preview Docker cleanup without removing anything
 devsweep docker clean --dry-run
@@ -155,6 +161,7 @@ devsweep docker clean --yes
 | `--exclude PATTERN` | `-e` | `scan`, `clean` | Exclude matching folder name or relative glob pattern (repeatable) |
 | `--ignore-file PATH` | | `scan`, `clean` | Use a custom ignore file instead of auto-discovered `.devsweepignore` |
 | `--dry-run` | `-n` | `scan`, `clean`, `docker` | Show what would be targeted without deleting anything |
+| `--json` | | `scan`, `docker scan` | Emit pure machine-readable JSON (suppresses spinners and banners) |
 | `--interactive` | `-i` | `clean`, `docker clean` | Interactively select items (`1,3-5`, `all`, `none`, `done`, `q`) |
 | `--yes` | `-y` | `clean`, `docker clean` | Skip confirmation prompt before deletion |
 | `--no-color` | | all | Disable ANSI color output |
