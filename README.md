@@ -89,7 +89,16 @@ devsweep scan ~
 
 # Preview scan with dry-run notice or plain text output (CI-friendly)
 devsweep scan ./projects --dry-run --no-color
+
+# Export the scan to a script or dashboard
+devsweep scan ./projects --json
 ```
+
+JSON output has an `items` array and a `total_reclaimable_bytes` integer. Each
+directory item includes its absolute `path`, `folder_type`, and `size_bytes`.
+When scan roots overlap, nested matches remain in `items`. The total counts
+their bytes once through the outermost matched directory. An empty scan
+returns an empty array and a total of zero.
 
 ### Cleaning Folders Safely
 
@@ -113,6 +122,9 @@ devsweep clean ./projects --yes
 # List dangling images, stopped containers, unused volumes, and reclaimable build cache
 devsweep docker scan
 
+# Export the Docker scan as JSON
+devsweep docker scan --json
+
 # Preview Docker cleanup without removing anything
 devsweep docker clean --dry-run
 
@@ -122,6 +134,13 @@ devsweep docker clean --interactive
 # Remove all discovered unused Docker resources without prompting
 devsweep docker clean --yes
 ```
+
+Docker scan JSON uses the same top-level fields. Each resource item includes
+`resource_id`, `name`, `resource_type`, `size_bytes`, and `status`. Both scan
+commands write the JSON document to stdout. Input validation and Docker
+availability errors go to stderr. If a Docker resource listing returns an
+error after the availability check succeeds, the scan can omit those
+resources and may return an empty result.
 
 > **Safety guarantee:** `devsweep docker clean` removes stopped containers before dangling images/volumes and never uses `--force` on images or containers, so active containers and in-use images are never touched.
 
@@ -155,6 +174,7 @@ devsweep docker clean --yes
 | `--exclude PATTERN` | `-e` | `scan`, `clean` | Exclude matching folder name or relative glob pattern (repeatable) |
 | `--ignore-file PATH` | | `scan`, `clean` | Use a custom ignore file instead of auto-discovered `.devsweepignore` |
 | `--dry-run` | `-n` | `scan`, `clean`, `docker` | Show what would be targeted without deleting anything |
+| `--json` | | `scan`, `docker scan` | Write scan results as JSON |
 | `--interactive` | `-i` | `clean`, `docker clean` | Interactively select items (`1,3-5`, `all`, `none`, `done`, `q`) |
 | `--yes` | `-y` | `clean`, `docker clean` | Skip confirmation prompt before deletion |
 | `--no-color` | | all | Disable ANSI color output |

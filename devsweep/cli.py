@@ -1,7 +1,11 @@
 """Command-line interface for DevSweep."""
 
+import json
 import os
+import stat
 import sys
+from contextlib import ExitStack, nullcontext
+from functools import cache
 from pathlib import Path
 from typing import Annotated
 
@@ -96,11 +100,11 @@ def _run_scan(
     exclude: list[str] | None,
     ignore_file: Path | None,
     console: Console,
+    *,
+    quiet: bool = False,
 ) -> tuple[list[Path], Path | None, list[ScanResult]]:
     """Validate target directories, handle smart home scan, and return discovered items."""
     raw_paths = paths if paths else [Path(".")]
-    home_norm = os.path.normcase(str(Path.home().expanduser().resolve()))
-
     if ignore_file is not None:
         resolved_ignore = ignore_file.expanduser()
         if not resolved_ignore.exists():
@@ -128,32 +132,31 @@ def _run_scan(
         )
         raise typer.Exit(code=1) from exc
 
-    requested_home = any(
-        os.path.normcase(str(resolve_user_path(p))) == home_norm for p in raw_paths
-    )
-    if requested_home:
-        show_smart_home_notice(expanded_roots, used_common_home, console=console)
+    with ExitStack() as stack:
+        on_root_progress = None
+        if not quiet:
+            home_norm = os.path.normcase(str(Path.home().expanduser().resolve()))
+            requested_home = any(
+                os.path.normcase(str(resolve_user_path(p))) == home_norm for p in raw_paths
+            )
+            if requested_home:
+                show_smart_home_notice(expanded_roots, used_common_home, console=console)
+            if len(expanded_roots) > 1:
+                on_root_progress = stack.enter_context(
+                    multi_path_scan_progress(len(expanded_roots), console)
+                )
+            else:
+                label = expanded_roots[0].name or str(expanded_roots[0])
+                stack.enter_context(scanning_spinner(console, message=f"Scanning {label}..."))
 
-    if len(expanded_roots) > 1:
-        with multi_path_scan_progress(len(expanded_roots), console) as on_root_progress:
-            results = scan_paths(
-                raw_paths,
-                max_depth=max_depth,
-                exclude_patterns=exclude or (),
-                ignore_file=ignore_file,
-                smart_home=True,
-                on_root_progress=on_root_progress,
-            )
-    else:
-        label = expanded_roots[0].name or str(expanded_roots[0])
-        with scanning_spinner(console, message=f"Scanning {label}..."):
-            results = scan_paths(
-                raw_paths,
-                max_depth=max_depth,
-                exclude_patterns=exclude or (),
-                ignore_file=ignore_file,
-                smart_home=True,
-            )
+        results = scan_paths(
+            raw_paths,
+            max_depth=max_depth,
+            exclude_patterns=exclude or (),
+            ignore_file=ignore_file,
+            smart_home=True,
+            on_root_progress=on_root_progress,
+        )
 
     single_base = expanded_roots[0] if len(expanded_roots) == 1 else None
     return expanded_roots, single_base, results
@@ -196,6 +199,45 @@ def version(
     """Display the installed DevSweep version."""
     active_console = _resolve_console(ctx, no_color=no_color)
     _print_version(active_console)
+
+
+def _reclaimable_scan_bytes(results: list[ScanResult]) -> int:
+    """Count each outermost directory once, including matches reached via aliases."""
+
+    @cache
+    def directory_identity(spelling: str) -> tuple[int, int] | None:
+        # Cache by the exact spelling because Path equality folds case on Windows.
+        try:
+            info = Path(spelling).lstat()
+        except OSError:
+            return None
+        if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+            return None
+        return (info.st_dev, info.st_ino)
+
+    sizes_by_identity: dict[tuple[int, int], int] = {}
+    identified_matches: list[tuple[Path, tuple[int, int]]] = []
+    total = 0
+    for item in results:
+        identity = directory_identity(str(item.path))
+        if identity is None:
+            # Retain the scan's bytes when we cannot establish overlap.
+            total += item.size_bytes
+            continue
+        identified_matches.append((item.path, identity))
+        sizes_by_identity[identity] = max(sizes_by_identity.get(identity, 0), item.size_bytes)
+
+    covered: set[tuple[int, int]] = set()
+    for path, identity in identified_matches:
+        for parent in path.parents:
+            parent_identity = directory_identity(str(parent))
+            if parent_identity is None:
+                break
+            if parent_identity != identity and parent_identity in sizes_by_identity:
+                covered.add(identity)
+                break
+
+    return total + sum(size for identity, size in sizes_by_identity.items() if identity not in covered)
 
 
 @app.command(
@@ -249,10 +291,16 @@ def scan(
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
     ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Write scan results as JSON to standard output."),
+    ] = False,
 ) -> None:
     """Scan one or more directories and display cleanable folders."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    if dry_run:
+    active_console = (
+        Console(stderr=True, color_system=None) if as_json else _resolve_console(ctx, no_color)
+    )
+    if dry_run and not as_json:
         show_dry_run_banner(active_console)
 
     expanded_roots, single_base, results = _run_scan(
@@ -261,7 +309,23 @@ def scan(
         exclude=exclude,
         ignore_file=ignore_file,
         console=active_console,
+        quiet=as_json,
     )
+    if as_json:
+        items = [
+            {
+                "path": str(item.path),
+                "folder_type": item.folder_type,
+                "size_bytes": item.size_bytes,
+            }
+            for item in sort_scan_results(results)
+        ]
+        typer.echo(json.dumps({
+            "items": items,
+            "total_reclaimable_bytes": _reclaimable_scan_bytes(results),
+        }))
+        return
+
     show_scan_results(
         results,
         console=active_console,
@@ -442,15 +506,43 @@ def docker_scan(
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
     ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Write scan results as JSON to standard output."),
+    ] = False,
 ) -> None:
     """List unused Docker dangling images, stopped containers, volumes, and build cache."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    if dry_run:
+    active_console = (
+        Console(stderr=True, color_system=None) if as_json else _resolve_console(ctx, no_color)
+    )
+    if dry_run and not as_json:
         show_dry_run_banner(active_console)
 
     _ensure_docker_available(active_console)
-    with scanning_spinner(active_console, message="Scanning Docker resources..."):
+    progress = (
+        nullcontext()
+        if as_json
+        else scanning_spinner(active_console, message="Scanning Docker resources...")
+    )
+    with progress:
         resources = scan_docker_resources()
+
+    if as_json:
+        items = [
+            {
+                "resource_id": item.resource_id,
+                "name": item.name,
+                "resource_type": item.resource_type,
+                "size_bytes": item.size_bytes,
+                "status": item.status,
+            }
+            for item in resources
+        ]
+        typer.echo(json.dumps({
+            "items": items,
+            "total_reclaimable_bytes": sum(item.size_bytes for item in resources),
+        }))
+        return
 
     show_docker_results(resources, console=active_console)
 

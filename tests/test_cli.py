@@ -1,7 +1,10 @@
 """Smoke and command tests for the DevSweep CLI."""
 
+import json
+import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +13,7 @@ from typer.testing import CliRunner
 
 from devsweep import __version__
 from devsweep.cli import app
+from devsweep.models import ScanResult
 
 runner = CliRunner()
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -68,6 +72,151 @@ def test_cli_scan_directory(tmp_path: Path) -> None:
     assert "Folders found: 2" in result.stdout
     assert "2 KB" in result.stdout
     assert "src" not in result.stdout
+
+
+def test_cli_scan_json_multiple_paths(tmp_path: Path) -> None:
+    node_modules = tmp_path / "web" / "node_modules"
+    venv = tmp_path / "api" / ".venv"
+    node_modules.mkdir(parents=True)
+    venv.mkdir(parents=True)
+    (node_modules / "bundle.js").write_bytes(b"x" * 19)
+    (venv / "pyvenv.cfg").write_bytes(b"y" * 7)
+
+    result = runner.invoke(
+        app, ["scan", str(node_modules.parent), str(venv.parent), "--json", "--dry-run"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "items": [
+            {"path": str(node_modules.resolve()), "folder_type": "node_modules", "size_bytes": 19},
+            {"path": str(venv.resolve()), "folder_type": "venv", "size_bytes": 7},
+        ],
+        "total_reclaimable_bytes": 26,
+    }
+    assert node_modules.is_dir()
+    assert venv.is_dir()
+
+
+@pytest.mark.parametrize("reverse_roots", [False, True])
+def test_cli_scan_json_overlapping_roots(tmp_path: Path, reverse_roots: bool) -> None:
+    outer = tmp_path / "node_modules"
+    nested = outer / "pkg" / "node_modules"
+    sibling_build = tmp_path / "node_modules-extra" / "build"
+    nested.mkdir(parents=True)
+    sibling_build.mkdir(parents=True)
+    (nested / "dependency.js").write_bytes(b"1234567")
+    (sibling_build / "output.js").write_bytes(b"123")
+
+    roots = [str(tmp_path), str(nested.parent)]
+    if reverse_roots:
+        roots.reverse()
+    result = runner.invoke(app, ["scan", *roots, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert {item["path"]: item["size_bytes"] for item in payload["items"]} == {
+        str(outer.resolve()): 7,
+        str(nested.resolve()): 7,
+        str(sibling_build.resolve()): 3,
+    }
+    assert len(payload["items"]) == 3
+    assert payload["total_reclaimable_bytes"] == 10
+
+
+@pytest.mark.parametrize("reverse_roots", [False, True])
+@pytest.mark.parametrize("nested_match", [False, True])
+def test_cli_scan_json_directory_aliases(
+    tmp_path: Path, reverse_roots: bool, nested_match: bool
+) -> None:
+    project = tmp_path / "Project"
+    outer = project / "node_modules"
+    nested = outer / "pkg" / "node_modules"
+    sibling = project / "node_modules-extra" / "build"
+    nested.mkdir(parents=True)
+    sibling.mkdir(parents=True)
+    (nested / "dependency.js").write_bytes(b"1234567")
+    (sibling / "output.js").write_bytes(b"123")
+
+    alternate = tmp_path / "project"
+    aliases = alternate.exists() and alternate.samefile(project)
+    first_root = tmp_path if aliases and nested_match else project
+    second_root = alternate / "node_modules" / "pkg" if nested_match else alternate
+    second_match = second_root / "node_modules"
+    if not aliases:
+        second_match.mkdir(parents=True)
+        (second_match / "distinct.js").write_bytes(b"12345678901")
+
+    same_scan_root = (
+        os.path.normcase(str(first_root.resolve())) == os.path.normcase(str(second_root.resolve()))
+    )
+    if same_scan_root and not aliases:
+        pytest.skip("The existing scanner collapses case-only scan roots on this platform")
+
+    roots = [str(first_root), str(second_root)]
+    if reverse_roots:
+        roots.reverse()
+    result = runner.invoke(app, ["scan", *roots, "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    if same_scan_root:
+        # The scanner can already collapse case aliases when resolving roots (e.g. Windows).
+        assert sorted(item["size_bytes"] for item in payload["items"]) == [3, 7]
+    elif not aliases:
+        assert sorted(item["size_bytes"] for item in payload["items"]) == [3, 7, 11]
+    else:
+        assert sorted(item["size_bytes"] for item in payload["items"]) == (
+            [3, 7, 7] if nested_match else [3, 3, 7, 7]
+        )
+    assert payload["total_reclaimable_bytes"] == (10 if aliases else 21)
+
+
+@pytest.mark.parametrize("error_type", [FileNotFoundError, PermissionError])
+def test_cli_scan_json_keeps_bytes_when_identity_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[OSError]
+) -> None:
+    outer = tmp_path / "node_modules"
+    nested = outer / "pkg" / "node_modules"
+    nested.mkdir(parents=True)
+    items = [
+        ScanResult(outer, 7, "node_modules", datetime.now()),
+        ScanResult(nested, 7, "node_modules", datetime.now()),
+    ]
+    original_lstat = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        if path == nested:
+            raise error_type(str(path))
+        return original_lstat(path)
+
+    monkeypatch.setattr("devsweep.cli.scan_paths", lambda *args, **kwargs: items)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    result = runner.invoke(app, ["scan", str(tmp_path), "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert len(payload["items"]) == 2
+    assert payload["total_reclaimable_bytes"] == 14
+
+
+def test_cli_scan_json_empty(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["scan", str(tmp_path), "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"items": [], "total_reclaimable_bytes": 0}
+
+
+def test_cli_scan_json_missing_path(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["scan", str(tmp_path / "missing"), "--json"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "Error" in result.stderr
 
 
 def test_cli_scan_dry_run(tmp_path: Path) -> None:

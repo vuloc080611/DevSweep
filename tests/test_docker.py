@@ -236,3 +236,69 @@ def test_cli_docker_commands_when_unavailable_and_available(
     )
     assert interactive_res.exit_code == 0
     assert "Cleaned: 1 resource(s)" in interactive_res.stdout
+
+
+def test_cli_docker_scan_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    resources = [
+        DockerResource("ctr1", "stopped_api", DockerResourceType.CONTAINER, 2048, "Exited"),
+        DockerResource("vol1", "cache", DockerResourceType.VOLUME, 15, "driver: local"),
+    ]
+    monkeypatch.setattr("devsweep.cli.check_docker_available", lambda: (True, None))
+    monkeypatch.setattr("devsweep.cli.scan_docker_resources", lambda: resources)
+
+    result = runner.invoke(app, ["docker", "scan", "--json", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "items": [
+            {
+                "resource_id": "ctr1",
+                "name": "stopped_api",
+                "resource_type": "container",
+                "size_bytes": 2048,
+                "status": "Exited",
+            },
+            {
+                "resource_id": "vol1",
+                "name": "cache",
+                "resource_type": "volume",
+                "size_bytes": 15,
+                "status": "driver: local",
+            },
+        ],
+        "total_reclaimable_bytes": 2063,
+    }
+
+
+def test_cli_docker_scan_json_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+
+    result = runner.invoke(app, ["docker", "scan", "--json"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "not installed" in result.stderr.lower()
+
+
+@pytest.mark.parametrize("image_listing_fails", [False, True])
+def test_cli_docker_scan_json_listing_failure_can_be_empty(
+    monkeypatch: pytest.MonkeyPatch, image_listing_fails: bool
+) -> None:
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert cmd[0] == "docker"
+        if cmd[1] == "info":
+            return _completed(stdout="27.0.0")
+        if cmd[1] == "images" and image_listing_fails:
+            return _completed(stderr="image listing failed", returncode=1)
+        assert cmd[1] in {"images", "ps", "volume", "system"}
+        return _completed()
+
+    monkeypatch.setattr(shutil, "which", lambda _cmd: "/mock/docker")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = runner.invoke(app, ["docker", "scan", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"items": [], "total_reclaimable_bytes": 0}
