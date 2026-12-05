@@ -376,3 +376,57 @@ def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
     assert bad_res.exit_code == 1
     assert "Unknown folder type" in bad_res.stdout
     assert "Hint:" in bad_res.stdout
+
+
+def test_cli_scan_with_min_size_filter(tmp_path: Path) -> None:
+    """Verify `--min-size` keeps only folders at least that large and rejects bad values."""
+    small = tmp_path / "a" / "node_modules"
+    big = tmp_path / "b" / "node_modules"
+    for p in (small, big):
+        p.mkdir(parents=True)
+    (small / "tiny.js").write_bytes(b"a" * 100)
+    (big / "large.js").write_bytes(b"b" * 2_000_000)
+
+    all_res = runner.invoke(app, ["scan", str(tmp_path), "--json"])
+    assert all_res.exit_code == 0
+    assert json.loads(all_res.stdout)["count"] == 2
+
+    filtered_res = runner.invoke(app, ["scan", str(tmp_path), "--min-size", "1MB", "--json"])
+    assert filtered_res.exit_code == 0
+    payload = json.loads(filtered_res.stdout)
+    assert payload["count"] == 1
+    assert payload["items"][0]["path"].endswith("node_modules")
+    assert payload["items"][0]["size_bytes"] == 2_000_000
+
+    too_big_res = runner.invoke(app, ["scan", str(tmp_path), "--min-size", "1GB", "--json"])
+    assert too_big_res.exit_code == 0
+    assert json.loads(too_big_res.stdout)["count"] == 0
+
+    bad_res = runner.invoke(app, ["scan", str(tmp_path), "--min-size", "abc"])
+    assert bad_res.exit_code == 1
+    assert "Invalid size" in bad_res.stdout
+    assert "Hint:" in bad_res.stdout
+
+def test_cli_clean_with_min_size_filter(tmp_path: Path) -> None:
+    """Verify `clean --min-size` deletes only folders at least that large."""
+    small = tmp_path / "a" / "node_modules"
+    big = tmp_path / "b" / "node_modules"
+    for p in (small, big):
+        p.mkdir(parents=True)
+    (small / "tiny.js").write_bytes(b"a" * 100)
+    (big / "large.js").write_bytes(b"b" * 2_000_000)
+
+    dry_res = runner.invoke(app, ["clean", str(tmp_path), "--min-size", "1MB", "--dry-run"])
+    assert dry_res.exit_code == 0
+    assert small.exists()
+    assert big.exists()
+
+    clean_res = runner.invoke(app, ["clean", str(tmp_path), "--min-size", "1MB", "--yes"])
+    assert clean_res.exit_code == 0
+    assert not big.exists()
+    assert small.exists()
+
+    bad_res = runner.invoke(app, ["clean", str(tmp_path), "--min-size", "abc", "--yes"])
+    assert bad_res.exit_code == 1
+    assert "Invalid size" in bad_res.stdout
+    assert small.exists()
