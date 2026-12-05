@@ -22,7 +22,7 @@
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Multi-ecosystem Detection** | Automatically detects `node_modules`, `.venv`, `venv`, virtualenv `.env` (verified by markers so secret `.env` files are never touched), `target` (Rust/Java), `dist`, `build`, `__pycache__`, `.next`, `.nuxt`, `coverage`, and `.pytest_cache` |
+| **Multi-ecosystem Detection** | Automatically detects `node_modules`, `.venv`, `venv`, virtualenv `.env` (verified by markers so secret `.env` files are never touched), `target` (Rust/Java), `dist`, `build`, `__pycache__`, `.next`, `.nuxt`, `coverage`, `.pytest_cache`, `.gradle`, `.turbo`, `.parcel-cache`, `.mypy_cache`, and `.ruff_cache` |
 | **Fast & Accurate Scanner** | Streaming `os.scandir()` traversal, automatic pruning inside matched folders (prevents nested double-counting), symlink & Windows NTFS junction safety, multi-path scanning, `--max-depth`, and smart `devsweep scan ~` |
 | **Safe Deletion Engine** | Multi-layer protection blocking filesystem roots (`/`, `C:\`, `D:\`), user `$HOME`, and OS system trees (`C:\Windows`, `/usr`, `/etc`, `/System`, …); enforces allowed cleanup scope and handles `PermissionError`/`OSError` gracefully |
 | **Interactive & Dry-Run Modes** | `--dry-run` preview banner, interactive checkbox selector (`1,3-5`, `all`, `none`, `done`, `q`), explicit confirmation prompt (default `No`), and `--yes` for automation |

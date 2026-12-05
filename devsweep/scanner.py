@@ -58,6 +58,11 @@ _CLEANABLE_FOLDER_MAP: dict[str, FolderType] = {
     ".nuxt": FolderType.NUXT,
     "coverage": FolderType.COVERAGE,
     ".pytest_cache": FolderType.PYTEST_CACHE,
+    ".gradle": FolderType.GRADLE,
+    ".turbo": FolderType.TURBO,
+    ".parcel-cache": FolderType.PARCEL_CACHE,
+    ".mypy_cache": FolderType.MYPY_CACHE,
+    ".ruff_cache": FolderType.RUFF_CACHE,
 }
 
 _VENV_MARKERS: tuple[tuple[str, ...], ...] = (

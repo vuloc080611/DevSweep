@@ -84,6 +84,11 @@ def test_calculate_dir_size_handles_permission_error(
         (".nuxt", FolderType.NUXT),
         ("coverage", FolderType.COVERAGE),
         (".pytest_cache", FolderType.PYTEST_CACHE),
+        (".gradle", FolderType.GRADLE),
+        (".turbo", FolderType.TURBO),
+        (".parcel-cache", FolderType.PARCEL_CACHE),
+        (".mypy_cache", FolderType.MYPY_CACHE),
+        (".ruff_cache", FolderType.RUFF_CACHE),
     ],
 )
 def test_classify_and_is_cleanable_all_folder_types(
@@ -343,3 +348,25 @@ def test_smart_home_fallback_skips_heavy_os_directories(tmp_path: Path) -> None:
 
     results = scan_paths([fake_home], smart_home=True, home_dir=fake_home)
     assert [r.path for r in results] == [custom_dist]
+
+
+def test_scan_directory_detects_additional_cache_dirs(tmp_path: Path) -> None:
+    """Verify .gradle, .turbo, .parcel-cache, .mypy_cache, and .ruff_cache are scanned."""
+    targets = {
+        tmp_path / "android" / ".gradle": (FolderType.GRADLE, 120),
+        tmp_path / "monorepo" / ".turbo": (FolderType.TURBO, 240),
+        tmp_path / "frontend" / ".parcel-cache": (FolderType.PARCEL_CACHE, 360),
+        tmp_path / "service" / ".mypy_cache": (FolderType.MYPY_CACHE, 180),
+        tmp_path / "service" / ".ruff_cache": (FolderType.RUFF_CACHE, 90),
+    }
+    for folder, (_ftype, size) in targets.items():
+        folder.mkdir(parents=True)
+        (folder / "cache.bin").write_bytes(b"x" * size)
+
+    results = scan_directory(tmp_path)
+    by_path = {item.path: item for item in results}
+
+    assert set(by_path.keys()) == set(targets.keys())
+    for folder, (expected_type, expected_size) in targets.items():
+        assert by_path[folder].folder_type == expected_type
+        assert by_path[folder].size_bytes == expected_size
