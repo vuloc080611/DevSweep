@@ -3,8 +3,8 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "devsweep"
-version = "0.1.0"
+name = "devsweep-cli"
+version = "0.2.0"
 description = "CLI tool to scan and safely clean developer build artifacts, dependencies, caches, and unused Docker resources."
 readme = "README.md"
 license = { text = "MIT" }
@@ -54,6 +54,7 @@ dev = [
 Homepage = "https://github.com/vuloc080611/DevSweep"
 Repository = "https://github.com/vuloc080611/DevSweep"
 Issues = "https://github.com/vuloc080611/DevSweep/issues"
+Changelog = "https://github.com/vuloc080611/DevSweep/blob/main/CHANGELOG.md"
 
 [project.scripts]
 devsweep = "devsweep.cli:app"

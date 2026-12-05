@@ -1,7 +1,7 @@
 # 🧹 DevSweep
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Built with Typer & Rich](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple.svg)](https://typer.tiangolo.com/)
@@ -37,6 +37,12 @@
 ### Requirements
 - **Python 3.10+**
 - Optional: **Docker CLI** (only required for `devsweep docker ...` commands)
+
+### Install from PyPI *(once published)*
+
+```bash
+pip install devsweep-cli
+```
 
 ### Standard Install (from source)
 
@@ -198,7 +204,7 @@ packages/**/legacy
 
 ## Contributing
 
-Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test commands, and commit guidelines.
+Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test commands, and commit guidelines, and [SECURITY.md](SECURITY.md) for reporting safety or security issues.
 
 ---
 

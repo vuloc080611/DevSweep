@@ -4,6 +4,18 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-05
+
+### Added
+- **JSON Output Mode (`#1`)**: Added `--json` flag to `devsweep scan` and `devsweep docker scan` for clean, machine-readable output (suppresses banners and spinners for piping to `jq` or CI scripts).
+- **Additional Cache Detection (`#4`)**: Expanded directory scanner and color styling to detect `.gradle`, `.turbo`, `.parcel-cache`, `.mypy_cache`, and `.ruff_cache`.
+- **Cross-Platform CI & PyPI Release Pipeline**: Added `.github/workflows/ci.yml` (Ruff, Mypy strict, 12-job OS × Python 3.10–3.13 matrix, and package install check) and `.github/workflows/release.yml` (automated wheel/sdist build, GitHub Release upload, and PyPI Trusted Publishing for `devsweep-cli`).
+- **Community & Security Docs**: Added `SECURITY.md`, `.github/pull_request_template.md`, and an animated CLI demo GIF (`assets/demo.gif`) in `README.md`.
+
+### Fixed
+- **Python 3.10 & Strict Typing**: Ensured full Python 3.10 compatibility and resolved all `ruff` and `mypy --strict` checks.
+- **Deterministic `--no-color` & macOS CI Tests**: Stripped all ANSI escape codes under `--no-color`, cleared color env vars in `tests/conftest.py`, and prevented Rich table wrapping issues on long macOS temporary paths.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
