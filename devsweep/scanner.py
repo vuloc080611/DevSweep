@@ -478,6 +478,16 @@ def calculate_total_size(results: Sequence[ScanResult]) -> int:
     return sum(item.size_bytes for item in results)
 
 
+
+def filter_by_min_size(
+    results: Sequence[ScanResult], min_size_bytes: int | None
+) -> list[ScanResult]:
+    """Return only results whose size is at least min_size_bytes (all if None)."""
+    if min_size_bytes is None:
+        return list(results)
+    return [item for item in results if item.size_bytes >= min_size_bytes]
+
+
 def summarize_scan(
     results: list[ScanResult],
     skipped_errors: list[tuple[Path, str]] | None = None,

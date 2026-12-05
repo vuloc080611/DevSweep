@@ -12,6 +12,7 @@ from devsweep.scanner import (
     calculate_dir_size,
     calculate_total_size,
     classify_folder,
+    filter_by_min_size,
     get_smart_home_roots,
     is_cleanable_folder,
     parse_folder_types,
@@ -19,7 +20,7 @@ from devsweep.scanner import (
     scan_paths,
     summarize_scan,
 )
-from devsweep.utils import format_size
+from devsweep.utils import format_size, parse_size
 
 
 def test_format_size() -> None:
@@ -408,3 +409,61 @@ def test_scan_directory_filters_by_folder_types_and_preserves_pruning(tmp_path: 
         folder_types={FolderType.NODE_MODULES, FolderType.PYCACHE},
     )
     assert {item.path for item in results} == {nm, app_pycache}
+
+def test_parse_size_valid_inputs() -> None:
+    """Verify parse_size converts human-readable sizes into bytes."""
+    assert parse_size("100") == 100
+    assert parse_size("512B") == 512
+    assert parse_size("1KB") == 1024
+    assert parse_size("50MB") == 50 * 1024**2
+    assert parse_size("1GB") == 1024**3
+    assert parse_size("1.5 kb") == 1536
+    assert parse_size("  2tb ") == 2 * 1024**4
+
+
+@pytest.mark.parametrize("raw", ["", "abc", "-5MB", "MB", "5 M B"])
+def test_parse_size_invalid_format_raises(raw: str) -> None:
+    """Verify parse_size rejects text that is not a number with an optional unit."""
+    with pytest.raises(ValueError, match="Invalid size"):
+        parse_size(raw)
+
+
+def test_parse_size_unknown_unit_raises() -> None:
+    """Verify parse_size rejects units it does not support."""
+    with pytest.raises(ValueError, match="Unknown size unit"):
+        parse_size("5XB")
+
+
+def _make_result(name: str, size_bytes: int) -> ScanResult:
+    """Build a ScanResult with the given name and size for filter tests."""
+    return ScanResult(
+        path=Path(name),
+        size_bytes=size_bytes,
+        folder_type="node_modules",
+        modified_time=datetime.now(timezone.utc),
+    )
+
+
+def test_filter_by_min_size_keeps_results_at_or_above_threshold() -> None:
+    """Verify filter_by_min_size keeps items whose size is at least the minimum."""
+    results = [
+        _make_result("small", 100),
+        _make_result("medium", 5000),
+        _make_result("large", 9000),
+    ]
+    kept = filter_by_min_size(results, 5000)
+    assert [item.path.name for item in kept] == ["medium", "large"]
+
+
+def test_filter_by_min_size_none_keeps_everything() -> None:
+    """Verify a missing minimum returns every result without changing the input."""
+    results = [_make_result("small", 100), _make_result("large", 9000)]
+    kept = filter_by_min_size(results, None)
+    assert kept == results
+    assert kept is not results
+
+
+def test_filter_by_min_size_above_all_returns_empty() -> None:
+    """Verify a minimum larger than every result returns an empty list."""
+    results = [_make_result("small", 100), _make_result("large", 9000)]
+    assert filter_by_min_size(results, 10_000) == []

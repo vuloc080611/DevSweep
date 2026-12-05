@@ -1,9 +1,20 @@
 """Shared formatting and filesystem helper utilities."""
 
 import os
+import re
 from pathlib import Path
 
 _SIZE_UNITS: tuple[str, ...] = ("B", "KB", "MB", "GB", "TB", "PB")
+
+_SIZE_INPUT_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)\s*$")
+
+_SIZE_INPUT_MULTIPLIERS: dict[str, int] = {
+    "b": 1,
+    "kb": 1024,
+    "mb": 1024**2,
+    "gb": 1024**3,
+    "tb": 1024**4,
+}
 
 
 def format_size(size_bytes: int) -> str:
@@ -56,3 +67,18 @@ def is_path_junction(path: Path) -> bool:
         except OSError:
             return False
     return False
+
+
+def parse_size(raw: str) -> int:
+    """Parse a human-readable size such as '50MB' or '1.5GB' into bytes."""
+    match = _SIZE_INPUT_RE.match(raw)
+    if match is None:
+        raise ValueError(f"Invalid size: {raw!r}. Use a number with an optional unit, e.g. 50MB or 1GB.")
+
+    unit = match.group(2).lower() or "b"
+    multiplier = _SIZE_INPUT_MULTIPLIERS.get(unit)
+    if multiplier is None:
+        supported = ", ".join(u.upper() for u in _SIZE_INPUT_MULTIPLIERS)
+        raise ValueError(f"Unknown size unit: {match.group(2)!r}. Supported units: {supported}.")
+
+    return int(float(match.group(1)) * multiplier)
