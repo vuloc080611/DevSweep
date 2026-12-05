@@ -35,6 +35,11 @@ FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.NUXT: "bright_green",
     FolderType.COVERAGE: "bright_magenta",
     FolderType.PYTEST_CACHE: "bright_blue",
+    FolderType.GRADLE: "bold green",
+    FolderType.TURBO: "bright_red",
+    FolderType.PARCEL_CACHE: "bright_yellow",
+    FolderType.MYPY_CACHE: "cyan",
+    FolderType.RUFF_CACHE: "magenta",
     FolderType.DIRECTORY: "white",
     FolderType.OTHER: "white",
 }
