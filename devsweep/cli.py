@@ -41,8 +41,13 @@ from devsweep.docker import (
     scan_docker_resources,
 )
 from devsweep.models import ScanResult
-from devsweep.scanner import expand_scan_roots, parse_folder_types, scan_paths
-from devsweep.utils import resolve_user_path
+from devsweep.scanner import (
+    expand_scan_roots,
+    filter_by_min_size,
+    parse_folder_types,
+    scan_paths,
+)
+from devsweep.utils import parse_size, resolve_user_path
 
 app = typer.Typer(
     name="devsweep",
@@ -100,6 +105,7 @@ def _run_scan(
     console: Console,
     *,
     folder_types: list[str] | None = None,
+    min_size: str | None = None,
     quiet: bool = False,
 ) -> tuple[list[Path], Path | None, list[ScanResult]]:
     """Validate target directories, handle smart home scan, and return discovered items."""
@@ -115,6 +121,18 @@ def _run_scan(
             hint="Use repeatable --type values such as: --type node_modules --type pycache.",
         )
         raise typer.Exit(code=1) from exc
+
+    min_size_bytes: int | None = None
+    if min_size is not None:
+        try:
+            min_size_bytes = parse_size(min_size)
+        except ValueError as exc:
+            show_error(
+                str(exc),
+                console=console,
+                hint="Use a number with an optional unit, for example: --min-size 50MB or --min-size 1GB.",
+            )
+            raise typer.Exit(code=1) from exc
 
     if ignore_file is not None:
         resolved_ignore = ignore_file.expanduser()
@@ -181,6 +199,8 @@ def _run_scan(
                     smart_home=True,
                     folder_types=parsed_types,
                 )
+
+    results = filter_by_min_size(results, min_size_bytes)
 
     single_base = expanded_roots[0] if len(expanded_roots) == 1 else None
     return expanded_roots, single_base, results
@@ -270,6 +290,13 @@ def scan(
             ),
         ),
     ] = None,
+    min_size: Annotated[
+        str | None,
+        typer.Option(
+            "--min-size",
+            help="Only include folders at least this large (e.g. 50MB, 1GB).",
+        ),
+    ] = None,
     ignore_file: Annotated[
         Path | None,
         typer.Option(
@@ -309,6 +336,7 @@ def scan(
         ignore_file=ignore_file,
         console=active_console,
         folder_types=folder_types,
+        min_size=min_size,
         quiet=json_output,
     )
     if json_output:
@@ -366,6 +394,13 @@ def clean(
             ),
         ),
     ] = None,
+    min_size: Annotated[
+        str | None,
+        typer.Option(
+            "--min-size",
+            help="Only include folders at least this large (e.g. 50MB, 1GB).",
+        ),
+    ] = None,
     ignore_file: Annotated[
         Path | None,
         typer.Option(
@@ -414,6 +449,7 @@ def clean(
         ignore_file=ignore_file,
         console=active_console,
         folder_types=folder_types,
+        min_size=min_size,
     )
 
     if not results:
