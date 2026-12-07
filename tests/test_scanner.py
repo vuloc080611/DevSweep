@@ -421,6 +421,26 @@ def test_parse_size_valid_inputs() -> None:
     assert parse_size("  2tb ") == 2 * 1024**4
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("10K", 10 * 1024),
+        ("50M", 50 * 1024**2),
+        ("1G", 1024**3),
+        ("1T", 1024**4),
+        ("1.5g", int(1.5 * 1024**3)),
+        ("512KiB", 512 * 1024),
+        ("128MiB", 128 * 1024**2),
+        ("2GiB", 2 * 1024**3),
+        ("1TiB", 1024**4),
+        ("1.5 mib", int(1.5 * 1024**2)),
+    ],
+)
+def test_parse_size_shorthand_and_iec_units(raw: str, expected: int) -> None:
+    """Verify parse_size accepts shorthand (K/M/G/T) and IEC binary (KiB/MiB/GiB/TiB) units."""
+    assert parse_size(raw) == expected
+
+
 @pytest.mark.parametrize("raw", ["", "abc", "-5MB", "MB", "5 M B"])
 def test_parse_size_invalid_format_raises(raw: str) -> None:
     """Verify parse_size rejects text that is not a number with an optional unit."""

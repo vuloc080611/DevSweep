@@ -14,6 +14,16 @@ _SIZE_INPUT_MULTIPLIERS: dict[str, int] = {
     "mb": 1024**2,
     "gb": 1024**3,
     "tb": 1024**4,
+    # Shorthand units (same 1024-based scale as the long forms)
+    "k": 1024,
+    "m": 1024**2,
+    "g": 1024**3,
+    "t": 1024**4,
+    # IEC binary units
+    "kib": 1024,
+    "mib": 1024**2,
+    "gib": 1024**3,
+    "tib": 1024**4,
 }
 
 
@@ -70,7 +80,7 @@ def is_path_junction(path: Path) -> bool:
 
 
 def parse_size(raw: str) -> int:
-    """Parse a human-readable size such as '50MB' or '1.5GB' into bytes."""
+    """Parse a human-readable size such as '50MB', '1.5GB', '50M' or '512MiB' into bytes."""
     match = _SIZE_INPUT_RE.match(raw)
     if match is None:
         raise ValueError(f"Invalid size: {raw!r}. Use a number with an optional unit, e.g. 50MB or 1GB.")
