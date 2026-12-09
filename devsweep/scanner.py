@@ -415,6 +415,10 @@ def _calculate_dir_size_str(
                 try:
                     if entry.is_file(follow_symlinks=False):
                         st = entry.stat(follow_symlinks=False)
+                        # On Windows, DirEntry.stat() uses FindNextFile data where st_ino/st_nlink
+                        # are 0; fall back to os.lstat() to obtain real NTFS inode & link counts.
+                        if st.st_ino == 0 and (os.name == "nt"):
+                            st = os.lstat(entry.path)
                         # Deduplicate hardlinks (e.g. pnpm/uv stores) so reclaimed space is accurate.
                         if st.st_nlink > 1 and st.st_ino != 0:
                             inode_key = (st.st_dev, st.st_ino)
