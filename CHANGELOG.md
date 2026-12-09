@@ -4,6 +4,24 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **Unified Disk Audit X-Ray (`devsweep audit`)**: Scans project artifacts, global package/browser/IDE caches, AI/ML caches, and Docker in a single command, showing a proportional bar breakdown, live before/after free disk space, and next-step commands (`--json` supported).
+- **Global Developer & AI/ML Cache Cleaner (`devsweep global scan/clean`)**: Discovers and safely cleans HuggingFace Hub, PyTorch, Whisper, Ollama (protected tool-managed listing so blobs are never corrupted), Playwright, Puppeteer, Cypress, `pip`, `uv`, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, `cargo`, `go`, `gradle`, `nuget`, Android build cache, and macOS Xcode `DerivedData`.
+- **Reversible Trash / Recycle Bin Support (`--trash` / `-T`)**: Moves cleaned directories to the native OS Recycle Bin / Trash via `send2trash` so accidental cleanups can be restored.
+- **Docker Named-Volume Protection & `--type` Filtering (`#12`)**: Excludes unattached named volumes (such as Postgres/MySQL database volumes after `docker compose down`) by default with a clear protection notice; adds opt-in `--include-named-volumes` with `[NAMED - DATA RISK]` warnings and `--type image|container|volume|build_cache`.
+- **Git-Tracked File Guard & Project-Marker Heuristics**: Automatically skips `build/`, `dist/`, `out/`, `target/`, `coverage/`, `bin/`, `obj/` folders that contain git-tracked source files (`--include-tracked` to override), enforces sibling manifest checks for `.NET` `bin`/`obj` and Next.js `out`, adds `--strict-markers`, and expands detection to `.svelte-kit`, `.astro`, `.angular`, `.dart_tool`, `.terraform`, `.tox`, `.nox`, and `.hypothesis`.
+- **Smart Project Activity Age, `--older-than`, `--sort`, and `--top` (`#6`, `#10`)**: Displays color-coded project age in tables, supports `--older-than 30d|2w|3m|1y`, `--sort size|age|path`, `--top N`, and `'stale'` (`>30d`) quick-select in interactive mode.
+- **Parallel Size Engine & Hardlink Deduplication**: Uses `ThreadPoolExecutor` for fast multi-project sizing and deduplicates `(st_dev, st_ino)` hardlinks so `pnpm`/`uv` sizes are never double-counted.
+- **Configuration File (`devsweep.toml`) & Lifetime Stats (`devsweep stats`)**: Supports workspace/user TOML defaults and tracks cumulative disk space reclaimed across sweeps.
+- **Minimum Size Filter (`#2`, `#11`)**: Supports `--min-size` with standard, shorthand (`50M`, `1G`), and IEC (`512MiB`) units.
+
+### Fixed
+- **Windows Python 3.10/3.11 NTFS Junction Detection**: Added `os.lstat` `IO_REPARSE_TAG_MOUNT_POINT` fallback when `os.path.isjunction` is unavailable.
+- **Windows Read-Only Files & Extended-Length Paths (`\\?\`)**: Added `onexc`/`onerror` read-only attribute recovery in `safe_rmtree` and Win32 extended-length path handling for >260-char `node_modules` trees.
+- **Installation Docs**: Added `uvx`, `uv tool install`, and `pipx install` as the recommended zero-pollution install methods alongside `pip`.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

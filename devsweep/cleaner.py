@@ -1,15 +1,16 @@
-"""Safe folder deletion and protected path validation logic."""
+"""Safe folder deletion, Recycle Bin/Trash support, and protected path validation logic."""
 
 import os
 import posixpath
-import shutil
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
+from send2trash import send2trash
+
 from devsweep.models import DeleteResult
 from devsweep.scanner import calculate_dir_size, is_cleanable_folder
-from devsweep.utils import is_path_junction
+from devsweep.utils import is_path_junction, safe_rmtree, to_extended_path
 
 _POSIX_ANCESTOR_PROTECTED: tuple[str, ...] = (
     "/",
@@ -197,16 +198,27 @@ def validate_deletion_target(
     return True, None
 
 
+def move_to_trash(path: Path) -> None:
+    """Move a validated directory to the OS Recycle Bin / Trash safely."""
+    target = (
+        to_extended_path(path, force=len(str(path)) >= 240)
+        if (os.name == "nt" or sys.platform == "win32")
+        else str(path)
+    )
+    send2trash(target)
+
+
 def delete_folders(
     paths: Sequence[Path],
     allowed_roots: Sequence[Path] | None = None,
     sizes: Mapping[Path, int] | None = None,
     require_cleanable: bool = True,
     dry_run: bool = False,
+    use_trash: bool = False,
     on_progress: Callable[[Path, int, int], None] | None = None,
 ) -> DeleteResult:
-    """Safely delete validated directories using shutil.rmtree and return DeleteResult."""
-    result = DeleteResult()
+    """Safely delete or move validated directories to Trash and return DeleteResult."""
+    result = DeleteResult(used_trash=use_trash)
     total = len(paths)
     normalized_sizes: dict[Path, int] = (
         {_normalize_path(k): v for k, v in sizes.items()} if sizes is not None else {}
@@ -232,12 +244,16 @@ def delete_folders(
             folder_size = calculate_dir_size(resolved)
 
         if dry_run:
-            result.skipped.append((raw_path, "Dry run - no files deleted"))
+            action = "Dry run - no files moved to Trash" if use_trash else "Dry run - no files deleted"
+            result.skipped.append((raw_path, action))
             continue
 
         try:
-            shutil.rmtree(resolved)
-        except (PermissionError, OSError) as exc:
+            if use_trash:
+                move_to_trash(resolved)
+            else:
+                safe_rmtree(resolved)
+        except (PermissionError, OSError, RuntimeError) as exc:
             result.failed.append((raw_path, str(exc)))
             continue
 

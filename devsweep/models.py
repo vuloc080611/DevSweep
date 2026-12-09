@@ -1,4 +1,4 @@
-"""Data models for scan results, deletion summaries, and resource metadata."""
+"""Data models for scan results, deletion summaries, caches, stats, and Docker metadata."""
 
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,9 +15,13 @@ class FolderType(str, Enum):
     RUST_TARGET = "target"
     BUILD = "build"
     DIST = "dist"
+    OUT = "out"
     PYCACHE = "__pycache__"
     NEXT = ".next"
     NUXT = ".nuxt"
+    SVELTE_KIT = ".svelte-kit"
+    ASTRO = ".astro"
+    ANGULAR = ".angular"
     COVERAGE = "coverage"
     PYTEST_CACHE = ".pytest_cache"
     GRADLE = ".gradle"
@@ -25,6 +29,13 @@ class FolderType(str, Enum):
     PARCEL_CACHE = ".parcel-cache"
     MYPY_CACHE = ".mypy_cache"
     RUFF_CACHE = ".ruff_cache"
+    TOX = ".tox"
+    NOX = ".nox"
+    HYPOTHESIS = ".hypothesis"
+    DART_TOOL = ".dart_tool"
+    TERRAFORM = ".terraform"
+    DOTNET_BIN = "bin"
+    DOTNET_OBJ = "obj"
     OTHER = "other"
 
 
@@ -36,6 +47,13 @@ class ScanResult:
     size_bytes: int
     folder_type: FolderType | str
     modified_time: datetime
+    project_modified_time: datetime | None = None
+    marker_verified: bool = True
+
+    @property
+    def activity_time(self) -> datetime:
+        """Return project-level activity timestamp if available, else folder mtime."""
+        return self.project_modified_time or self.modified_time
 
 
 @dataclass(slots=True)
@@ -45,6 +63,7 @@ class ScanSummary:
     total_size: int
     items: list[ScanResult] = field(default_factory=list)
     skipped_errors: list[tuple[Path, str]] = field(default_factory=list)
+    skipped_tracked: list[Path] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -60,10 +79,11 @@ class DeleteResult:
     failed: list[tuple[Path, str]] = field(default_factory=list)
     skipped: list[tuple[Path, str]] = field(default_factory=list)
     freed_bytes: int = 0
+    used_trash: bool = False
 
     @property
     def deleted_count(self) -> int:
-        """Return the number of successfully deleted folders."""
+        """Return the number of successfully deleted or trashed folders."""
         return len(self.deleted)
 
     @property
@@ -100,6 +120,7 @@ class DockerResource:
     resource_type: DockerResourceType
     size_bytes: int
     status: str = ""
+    is_named_volume: bool = False
 
 
 @dataclass(slots=True)
@@ -130,3 +151,69 @@ class DockerCleanResult:
     def has_errors(self) -> bool:
         """Return True if any Docker cleanup operations failed."""
         return bool(self.failed)
+
+
+class CacheCategory(str, Enum):
+    """Category of global developer or AI/ML cache."""
+
+    AI_ML = "ai_ml"
+    PACKAGE_MANAGER = "package_manager"
+    BROWSER = "browser"
+    IDE_MOBILE = "ide_mobile"
+
+
+@dataclass(slots=True)
+class GlobalCacheItem:
+    """Represents a discovered global package manager, browser, IDE, or AI/ML cache."""
+
+    cache_id: str
+    name: str
+    category: CacheCategory
+    path: Path
+    size_bytes: int
+    description: str
+    native_clean_cmd: tuple[str, ...] | None = None
+    safe_direct_delete: bool = True
+    warning: str | None = None
+
+
+@dataclass(slots=True)
+class GlobalCleanResult:
+    """Aggregated outcome of a global developer/AI cache cleanup operation."""
+
+    cleaned: list[GlobalCacheItem] = field(default_factory=list)
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    reclaimed_bytes: int = 0
+    used_trash: bool = False
+
+    @property
+    def cleaned_count(self) -> int:
+        """Return the number of successfully cleaned global caches."""
+        return len(self.cleaned)
+
+    @property
+    def failed_count(self) -> int:
+        """Return the number of global caches that failed to clean."""
+        return len(self.failed)
+
+    @property
+    def skipped_count(self) -> int:
+        """Return the number of skipped global caches."""
+        return len(self.skipped)
+
+    @property
+    def has_errors(self) -> bool:
+        """Return True if any global cache cleanup operations failed."""
+        return bool(self.failed)
+
+
+@dataclass(slots=True)
+class SweepHistoryEntry:
+    """Single recorded cleanup run stored for `devsweep stats`."""
+
+    timestamp: str
+    command: str
+    items_cleaned: int
+    freed_bytes: int
+    used_trash: bool = False

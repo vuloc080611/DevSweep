@@ -108,10 +108,30 @@ def test_scan_docker_resources_parses_all_categories(
             )
             return _completed(stdout=line + "\n")
         if cmd[1] == "volume":
-            line = json.dumps({"Name": "orphan_vol", "Driver": "local"})
-            return _completed(stdout=line + "\n")
+            anon = json.dumps(
+                {
+                    "Name": "a" * 64,
+                    "Driver": "local",
+                    "Labels": "com.docker.volume.anonymous=",
+                }
+            )
+            named = json.dumps(
+                {
+                    "Name": "postgres_data",
+                    "Driver": "local",
+                    "Labels": "com.docker.compose.volume=postgres_data",
+                }
+            )
+            return _completed(stdout=anon + "\n" + named + "\n")
         if cmd[1:3] == ["system", "df"] and "-v" in cmd:
-            payload = json.dumps({"Volumes": [{"Name": "orphan_vol", "Size": "50MB"}]})
+            payload = json.dumps(
+                {
+                    "Volumes": [
+                        {"Name": "a" * 64, "Size": "50MB"},
+                        {"Name": "postgres_data", "Size": "500MB"},
+                    ]
+                }
+            )
             return _completed(stdout=payload + "\n")
         if cmd[1:3] == ["system", "df"]:
             lines = "\n".join(

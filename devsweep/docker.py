@@ -1,4 +1,4 @@
-"""Safe Docker resource discovery and cleanup helpers."""
+"""Safe Docker resource discovery and cleanup helpers with named-volume protection."""
 
 import json
 import re
@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from devsweep.models import DockerCleanResult, DockerResource, DockerResourceType
 
 _DOCKER_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKmMgGtTpP]?i?[bB])")
+_ANON_VOLUME_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 _SIZE_MULTIPLIERS: dict[str, int] = {
     "b": 1,
@@ -23,6 +24,71 @@ _SIZE_MULTIPLIERS: dict[str, int] = {
     "tib": 1024**4,
     "pib": 1024**5,
 }
+
+SUPPORTED_DOCKER_TYPES: tuple[DockerResourceType, ...] = (
+    DockerResourceType.IMAGE,
+    DockerResourceType.CONTAINER,
+    DockerResourceType.VOLUME,
+    DockerResourceType.BUILD_CACHE,
+)
+
+_DOCKER_TYPE_ALIASES: dict[str, DockerResourceType] = {
+    "image": DockerResourceType.IMAGE,
+    "images": DockerResourceType.IMAGE,
+    "container": DockerResourceType.CONTAINER,
+    "containers": DockerResourceType.CONTAINER,
+    "volume": DockerResourceType.VOLUME,
+    "volumes": DockerResourceType.VOLUME,
+    "build_cache": DockerResourceType.BUILD_CACHE,
+    "build-cache": DockerResourceType.BUILD_CACHE,
+    "buildcache": DockerResourceType.BUILD_CACHE,
+    "cache": DockerResourceType.BUILD_CACHE,
+}
+
+
+def parse_docker_types(raw_types: Sequence[str] | None) -> set[DockerResourceType] | None:
+    """Parse CLI `--type` values for Docker commands into a set of DockerResourceType."""
+    if not raw_types:
+        return None
+
+    parsed: set[DockerResourceType] = set()
+    invalid: list[str] = []
+
+    for raw_item in raw_types:
+        for token in raw_item.split(","):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            matched = _DOCKER_TYPE_ALIASES.get(cleaned.lower())
+            if matched is None:
+                invalid.append(cleaned)
+            else:
+                parsed.add(matched)
+
+    if invalid:
+        supported = ", ".join(rt.value for rt in SUPPORTED_DOCKER_TYPES)
+        raise ValueError(
+            f"Unknown Docker resource type(s): {', '.join(invalid)}. Supported types: {supported}"
+        )
+
+    return parsed or None
+
+
+def is_anonymous_volume(name: str, labels: object = None) -> bool:
+    """Return True only if a Docker volume is anonymous (never a user/compose named volume)."""
+    if isinstance(labels, dict):
+        if "com.docker.volume.anonymous" in labels:
+            return True
+        if any(str(k).startswith("com.docker.compose.") for k in labels):
+            return False
+    elif isinstance(labels, str):
+        if "com.docker.volume.anonymous" in labels:
+            return True
+        if "com.docker.compose." in labels:
+            return False
+
+    # Anonymous Docker volumes are assigned 64-character lowercase SHA-256 hex IDs.
+    return bool(_ANON_VOLUME_HEX_RE.match(name.strip()))
 
 
 def parse_docker_size(raw: str) -> int:
@@ -183,30 +249,50 @@ def list_stopped_containers() -> list[DockerResource]:
     return resources
 
 
-def list_unused_volumes() -> list[DockerResource]:
-    """Return unused dangling Docker volumes (`dangling=true`)."""
+def _list_unused_volumes_with_protected(
+    *,
+    include_named: bool = False,
+) -> tuple[list[DockerResource], list[str]]:
+    """Return (cleanable_volumes, protected_named_volume_names)."""
     completed = _run_docker(
         ["volume", "ls", "-f", "dangling=true", "--format", "{{json .}}"]
     )
     if completed.returncode != 0:
-        return []
+        return [], []
 
     volume_sizes = _get_volume_sizes()
     resources: list[DockerResource] = []
+    protected_named: list[str] = []
+
     for item in _parse_json_lines(completed.stdout):
         vol_name = str(item.get("Name", "")).strip()
         if not vol_name:
             continue
         driver = str(item.get("Driver", "local")).strip()
+        anonymous = is_anonymous_volume(vol_name, item.get("Labels"))
+        is_named = not anonymous
+
+        if is_named and not include_named:
+            protected_named.append(vol_name)
+            continue
+
+        status = f"driver: {driver} [NAMED - DATA RISK]" if is_named else f"driver: {driver}"
         resources.append(
             DockerResource(
                 resource_id=vol_name,
                 name=vol_name,
                 resource_type=DockerResourceType.VOLUME,
                 size_bytes=volume_sizes.get(vol_name, 0),
-                status=f"driver: {driver}",
+                status=status,
+                is_named_volume=is_named,
             )
         )
+    return resources, protected_named
+
+
+def list_unused_volumes(*, include_named: bool = False) -> list[DockerResource]:
+    """Return unused Docker volumes (excludes named DB/data volumes by default)."""
+    resources, _ = _list_unused_volumes_with_protected(include_named=include_named)
     return resources
 
 
@@ -237,14 +323,41 @@ def list_build_cache() -> list[DockerResource]:
     return resources
 
 
-def scan_docker_resources() -> list[DockerResource]:
-    """Scan all cleanable unused Docker resources safely."""
+def scan_docker_resources_detailed(
+    *,
+    include_named_volumes: bool = False,
+    resource_types: set[DockerResourceType] | None = None,
+) -> tuple[list[DockerResource], list[str]]:
+    """Scan cleanable Docker resources and return (resources, protected_named_volume_names)."""
     resources: list[DockerResource] = []
-    resources.extend(list_stopped_containers())
-    resources.extend(list_dangling_images())
-    resources.extend(list_unused_volumes())
-    resources.extend(list_build_cache())
+    protected_named: list[str] = []
+
+    if resource_types is None or DockerResourceType.CONTAINER in resource_types:
+        resources.extend(list_stopped_containers())
+    if resource_types is None or DockerResourceType.IMAGE in resource_types:
+        resources.extend(list_dangling_images())
+    if resource_types is None or DockerResourceType.VOLUME in resource_types:
+        vols, protected_named = _list_unused_volumes_with_protected(
+            include_named=include_named_volumes
+        )
+        resources.extend(vols)
+    if resource_types is None or DockerResourceType.BUILD_CACHE in resource_types:
+        resources.extend(list_build_cache())
+
     resources.sort(key=lambda item: (-item.size_bytes, item.resource_type.value, item.name))
+    return resources, protected_named
+
+
+def scan_docker_resources(
+    *,
+    include_named_volumes: bool = False,
+    resource_types: set[DockerResourceType] | None = None,
+) -> list[DockerResource]:
+    """Scan all cleanable unused Docker resources safely (protects named volumes by default)."""
+    resources, _ = scan_docker_resources_detailed(
+        include_named_volumes=include_named_volumes,
+        resource_types=resource_types,
+    )
     return resources
 
 

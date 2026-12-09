@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/vuloc080611/DevSweep/blob/main/LICENSE)
 [![Built with Typer & Rich](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple.svg)](https://typer.tiangolo.com/)
 
-**DevSweep** is a fast, safe, cross-platform Python CLI that scans your workspaces and reclaims gigabytes of disk space from forgotten build artifacts, dependency folders (`node_modules`, `.venv`, `target`, `.next`, `__pycache__`, …), and unused Docker resources — with built-in dry-run previews, interactive selection, `.devsweepignore` rules, and strict safety guardrails.
+**The safest all-in-one disk cleaner for modern developers.** Reclaim **10–100+ GB** from stale project artifacts (`node_modules`, `.venv`, `target`, `.next`, `.svelte-kit`, `.NET bin/obj`, …), **global package & AI/LLM caches** (HuggingFace, Ollama, Playwright, `uv`, `pnpm`, Gradle, Xcode), and **Docker clutter** — with **Recycle Bin (`--trash`) recovery**, **Git-tracked source protection**, and **Docker named-volume safety** built in.
 
 ---
 
@@ -16,51 +16,73 @@
   <img src="https://raw.githubusercontent.com/vuloc080611/DevSweep/main/assets/demo.gif" alt="DevSweep CLI Demo" width="760" />
 </p>
 
+### Real-World Before / After Example
+
+```text
+$ devsweep audit ~
+                         DevSweep Disk Audit X-Ray
+╭────────────────────────────┬───────┬─────────────┬──────────────────────────────┬─────────────────────────────────────────╮
+│ Category                   │ Items │ Reclaimable │ Share                        │ Next Step                               │
+├────────────────────────────┼───────┼─────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ Project Artifacts          │    14 │      6.8 GB │ ██████░░░░░░░░░░░░░░░░░░  24%│ devsweep clean --trash -i               │
+│ Global Pkg / Browser / IDE │     7 │      9.4 GB │ ████████░░░░░░░░░░░░░░░░  33%│ devsweep global clean -i                │
+│ AI / ML Caches             │     2 │      8.1 GB │ ███████░░░░░░░░░░░░░░░░░  28%│ devsweep global clean --category ai -i  │
+│ Docker Unused              │     5 │      4.2 GB │ ████░░░░░░░░░░░░░░░░░░░░  15%│ devsweep docker clean -i                │
+╰────────────────────────────┴───────┴─────────────┴──────────────────────────────┴─────────────────────────────────────────╯
+╭───────────────────────────── Audit Summary ──────────────────────────────╮
+│ Total reclaimable: 28.5 GB                                               │
+│ Disk free now:     18.2 GB  ->  after sweep: 46.7 GB / 512 GB            │
+╰──────────────────────────────────────────────────────────────────────────╯
+```
+
 ---
 
-## Features
+## Why DevSweep? (Comparison)
 
-| Category | Capabilities |
-| :--- | :--- |
-| **Multi-ecosystem Detection** | Automatically detects `node_modules`, `.venv`, `venv`, virtualenv `.env` (verified by markers so secret `.env` files are never touched), `target` (Rust/Java), `dist`, `build`, `__pycache__`, `.next`, `.nuxt`, `coverage`, `.pytest_cache`, `.gradle`, `.turbo`, `.parcel-cache`, `.mypy_cache`, and `.ruff_cache` |
-| **Fast & Accurate Scanner** | Streaming `os.scandir()` traversal, automatic pruning inside matched folders (prevents nested double-counting), symlink & Windows NTFS junction safety, multi-path scanning, `--max-depth`, and smart `devsweep scan ~` |
-| **Safe Deletion Engine** | Multi-layer protection blocking filesystem roots (`/`, `C:\`, `D:\`), user `$HOME`, and OS system trees (`C:\Windows`, `/usr`, `/etc`, `/System`, …); enforces allowed cleanup scope and handles `PermissionError`/`OSError` gracefully |
-| **Interactive & Dry-Run Modes** | `--dry-run` preview banner, interactive checkbox selector (`1,3-5`, `all`, `none`, `done`, `q`), explicit confirmation prompt (default `No`), and `--yes` for automation |
-| **Ignore System** | Full `.gitignore`-style `.devsweepignore` and `--ignore-file` support with strict precedence: `CLI --exclude` > `.devsweepignore` > default ignores (`.git`, `.idea`, `.vscode`, `.hg`, `.svn`) |
-| **Docker Cleanup** | `devsweep docker scan` and `devsweep docker clean` for dangling images, stopped containers, unused volumes, and build cache — never force-removes in-use images or running containers |
-| **Polished Terminal UI** | Color-coded Rich tables, progress spinners, multi-path progress bars, summary panels, helpful error hints, and `--no-color` ASCII-safe output for CI/logs |
+| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Zero-install / isolated run** | `npx npkill` | Binary install | Docker CLI | **`uvx devsweep-cli`** / `pipx` / `uv tool` |
+| **Multi-stack project artifacts (25+ types)** | Profiles | ✅ | ❌ | ✅ **+ Git-Tracked Source Guard** |
+| **Move to Recycle Bin / Trash (`--trash`)** | ❌ Permanent | ❌ Permanent | ❌ Permanent | ✅ **Recoverable on Win / macOS / Linux** |
+| **Protects Docker Named DB Volumes by default** | ❌ | ❌ | ⚠️ Risk with `--volumes` | ✅ **Protects named volumes automatically** |
+| **Global Package, Browser & AI/LLM Caches** | ❌ | ❌ | ❌ | ✅ **HF, Ollama, Playwright, uv, pnpm, Gradle…** |
+| **Stale-project filter (`--older-than 30d`)** | Shows date | ✅ | Filter only | ✅ **Project activity age + `--older-than`** |
+| **One-command full-disk X-Ray & Lifetime Stats** | ❌ | ❌ | ❌ | ✅ **`devsweep audit` + `devsweep stats`** |
 
 ---
 
 ## Installation
 
-### Requirements
-- **Python 3.10+**
-- Optional: **Docker CLI** (only required for `devsweep docker ...` commands)
+### Try Instantly (No Permanent Install — like `npx`)
 
-### Install from PyPI (Recommended)
+```bash
+uvx devsweep-cli audit ~
+```
+
+### Recommended: Isolated Environment (`pipx` or `uv tool`)
+
+Installing with `pipx` or `uv tool` keeps your global Python environment clean and avoids `PEP 668 externally-managed-environment` errors on Linux/macOS:
+
+```bash
+# Using pipx (recommended)
+pipx install devsweep-cli
+
+# Or using uv
+uv tool install devsweep-cli
+```
+
+### Standard PyPI Install (`pip`)
 
 ```bash
 pip install devsweep-cli
 ```
 
-### Standard Install (from source)
-
-```bash
-git clone https://github.com/vuloc080611/DevSweep.git
-cd DevSweep
-pip install .
-```
-
-### Editable / Development Install
+### Development Install (from source)
 
 ```bash
 git clone https://github.com/vuloc080611/DevSweep.git
 cd DevSweep
 pip install -e ".[dev]"
-# or alternatively:
-pip install -e .
-pip install -r requirements-dev.txt
 ```
 
 ### Verify Installation
@@ -68,152 +90,129 @@ pip install -r requirements-dev.txt
 ```bash
 devsweep --version
 devsweep --help
-# Also works via Python module execution:
-python -m devsweep --version
 ```
 
-> **Windows PATH note:** If `pip` installs into user site-packages (`%APPDATA%\Python\Python3xx\Scripts`) and prints a PATH warning, either add that `Scripts` folder to your system `PATH`, install inside a virtual environment, or run via `python -m devsweep`.
+---
+
+## Key Features
+
+| Category | Capabilities |
+| :--- | :--- |
+| **One-Command Disk Audit** | `devsweep audit [PATH]` scans workspace artifacts, global package/browser/IDE caches, AI/ML caches, and Docker in parallel and shows a proportional bar breakdown + free disk space before/after |
+| **25+ Stack Artifact Detection** | Detects `node_modules`, `.venv`, `venv`, marker-verified `.env`, `target`, `dist`, `build`, `out` (marker-verified), `.NET bin`/`obj` (marker-verified via `*.csproj`), `__pycache__`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.angular`, `coverage`, `.pytest_cache`, `.gradle`, `.turbo`, `.parcel-cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.hypothesis`, `.dart_tool`, `.terraform` |
+| **Ironclad Safety Guardrails** | **Git-Tracked Guard** (never deletes `build/` or `dist/` folders containing git-tracked source files), **Recycle Bin (`--trash`)**, OS root/system-tree protection, real symlink & Windows NTFS junction protection (Python 3.10–3.14), Windows `\\?\` long-path & read-only file handling, and hardlink size deduplication (`pnpm`/`uv`) |
+| **Global & AI/ML Caches** | `devsweep global scan/clean` for HuggingFace Hub, PyTorch, Whisper, Ollama (safe tool-managed listing — never corrupts blobs), Playwright, Puppeteer, Cypress, `pip`, `uv`, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, `cargo`, `go`, `gradle`, `nuget`, Android, and macOS Xcode `DerivedData` |
+| **Safe Docker Cleanup** | `devsweep docker scan/clean` protects **named volumes** (e.g. Postgres/MySQL DB volumes) by default, supports `--type image|container|volume|build_cache`, removes containers before images/volumes, and never force-removes active resources |
+| **Smart Filtering, Config & Stats** | `--older-than 30d`, `--min-size 50MB` (supports `50M`, `512MiB`), `--type`, `--sort size|age|path`, `--top N`, `--json`, `.devsweepignore`, `devsweep.toml`, and `devsweep stats` lifetime savings tracker |
 
 ---
 
 ## Usage Examples
 
-### Scanning Directories
+### 1. Full Disk X-Ray Audit
 
 ```bash
-# Scan the current directory
-devsweep scan
+# Audit current workspace + global/AI caches + Docker in one shot
+devsweep audit ~
 
-# Scan one or more target directories
-devsweep scan ./frontend ./backend
-
-# Limit traversal depth and exclude specific directories or patterns
-devsweep scan ~/projects --max-depth 2 --exclude "*backup*" --exclude vendor
-
-# Smart home directory scan (focuses on common workspace folders like Projects, workspace, Desktop, Documents)
-devsweep scan ~
-
-# Preview scan with dry-run notice or plain text output (CI-friendly)
-devsweep scan ./projects --dry-run --no-color
-
-# Machine-readable JSON output for jq, CI pipelines, or dashboards
-devsweep scan ./projects --json | jq '.total_reclaimable_bytes'
-
-# Filter by specific artifact types (repeatable or comma-separated)
-devsweep scan ./projects --type node_modules --type pycache
+# Machine-readable JSON output
+devsweep audit ~ --json
 ```
 
-### Cleaning Folders Safely
+### 2. Scan & Clean Stale Project Artifacts Safely
 
 ```bash
-# Always preview first with --dry-run
-devsweep clean ./projects --dry-run
+# Find artifacts in projects untouched for 30+ days, sorted oldest-first
+devsweep scan ~/projects --older-than 30d --sort age
 
-# Interactively toggle folders to delete (supports 1,3-5, all, none, done, q)
-devsweep clean ./projects --interactive
+# Show top 10 largest artifacts at least 50MB
+devsweep scan ~/projects --min-size 50MB --top 10
 
-# Clean multiple paths, keeping specific directories excluded
-devsweep clean ./web ./api --exclude legacy --interactive
+# Move stale artifacts to OS Recycle Bin / Trash interactively (recoverable!)
+devsweep clean ~/projects --older-than 30d --trash --interactive
 
-# Non-interactive cleanup (skips confirmation prompt)
-devsweep clean ./projects --yes
+# Strict project-marker verification (requires Cargo.toml / package.json for target/build/dist)
+devsweep scan ~/projects --strict-markers
 
-# Clean only specific artifact categories
-devsweep clean ./projects --type node_modules --type __pycache__ --yes
+# Filter by specific artifact categories
+devsweep clean ./workspace --type node_modules --type pycache --trash --yes
 ```
 
-### Cleaning Unused Docker Resources
+### 3. Scan & Clean Global Developer & AI/ML Caches
 
 ```bash
-# List dangling images, stopped containers, unused volumes, and reclaimable build cache
+# Inspect all global package, browser, IDE, and AI caches
+devsweep global scan
+
+# Focus specifically on AI/ML model caches (HuggingFace, PyTorch, Ollama, Whisper)
+devsweep global scan --category ai
+
+# Interactively clean package manager & browser caches
+devsweep global clean --category packages --category browser --interactive
+```
+
+### 4. Safe Docker Cleanup (Database Named Volumes Protected!)
+
+```bash
+# Scan unused Docker resources (named DB volumes are protected automatically)
 devsweep docker scan
 
-# Export unused Docker resources as JSON
-devsweep docker scan --json
+# Clean only Docker build cache and dangling images
+devsweep docker clean --type build_cache --type image --yes
 
-# Preview Docker cleanup without removing anything
-devsweep docker clean --dry-run
-
-# Interactively choose which unused Docker resources to remove
-devsweep docker clean --interactive
-
-# Remove all discovered unused Docker resources without prompting
-devsweep docker clean --yes
+# Explicitly inspect unattached named volumes (marked [NAMED - DATA RISK])
+devsweep docker scan --include-named-volumes
 ```
 
-> **Safety guarantee:** `devsweep docker clean` removes stopped containers before dangling images/volumes and never uses `--force` on images or containers, so active containers and in-use images are never touched.
+### 5. Track Lifetime Reclaimed Space
+
+```bash
+devsweep stats
+devsweep stats --json
+```
 
 ---
 
-## Commands & Flags Reference
+## Configuration (`devsweep.toml`)
 
-### Global Options
+Save personal or workspace defaults in `./devsweep.toml` or `~/.config/devsweep/config.toml` (CLI flags always take precedence):
 
-| Option | Short | Description |
-| :--- | :---: | :--- |
-| `--version` | `-V` | Show DevSweep version and exit |
-| `--no-color` | | Disable colored output and Unicode emojis |
-| `--help` | | Show help message and usage examples |
+```toml
+[clean]
+trash = true
 
-### Commands
+[scan]
+older_than = "30d"
+min_size = "10MB"
+sort = "size"
+strict_markers = false
+exclude = ["vendor", "*archive*"]
 
-| Command | Description |
-| :--- | :--- |
-| `devsweep scan [PATHS...]` | Scan one or more directories and display cleanable folders |
-| `devsweep clean [PATHS...]` | Scan and safely delete cleanable folders |
-| `devsweep docker scan` | List unused Docker images, containers, volumes, and build cache |
-| `devsweep docker clean` | Safely remove unused Docker resources |
-| `devsweep version` | Display the installed DevSweep version |
-
-### `scan` & `clean` Options
-
-| Option | Short | Commands | Description |
-| :--- | :---: | :--- | :--- |
-| `--max-depth INT` | `-d` | `scan`, `clean` | Maximum directory depth to descend (`0` scans nothing inside root) |
-| `--exclude PATTERN` | `-e` | `scan`, `clean` | Exclude matching folder name or relative glob pattern (repeatable) |
-| `--type CATEGORY` | `-t` | `scan`, `clean` | Filter by artifact category, e.g. `node_modules`, `pycache`, `venv` (repeatable or comma-separated) |
-| `--ignore-file PATH` | | `scan`, `clean` | Use a custom ignore file instead of auto-discovered `.devsweepignore` |
-| `--dry-run` | `-n` | `scan`, `clean`, `docker` | Show what would be targeted without deleting anything |
-| `--json` | | `scan`, `docker scan` | Emit pure machine-readable JSON (suppresses spinners and banners) |
-| `--interactive` | `-i` | `clean`, `docker clean` | Interactively select items (`1,3-5`, `all`, `none`, `done`, `q`) |
-| `--yes` | `-y` | `clean`, `docker clean` | Skip confirmation prompt before deletion |
-| `--no-color` | | all | Disable ANSI color output |
+[docker]
+include_named_volumes = false
+```
 
 ---
 
 ## Ignore System (`.devsweepignore`)
 
-Place a `.devsweepignore` file inside your workspace root (or pass `--ignore-file <path>`) using standard `.gitignore` syntax:
+Place a `.devsweepignore` file inside your workspace root (or pass `--ignore-file <path>`) using `.gitignore` syntax:
 
 ```gitignore
-# Comments start with '#'
 archive/
 vendor/
-
-# Anchor to scan root only (ignores ./dist but still scans ./apps/web/dist)
 /dist
-
-# Wildcards and double-star paths
 *backup*
-packages/**/legacy
-
-# Negation ('!') overrides earlier rules or default ignores
 !important_backup
-!.vscode
 ```
 
-### Precedence Order (Highest to Lowest)
-1. **CLI `--exclude` flags** (always win, cannot be overridden by ignore files)
-2. **`--ignore-file` or `.devsweepignore`** (supports `!` negation to re-include paths)
-3. **Default ignores** (`.git`, `.idea`, `.vscode`, `.hg`, `.svn`)
+**Precedence:** `CLI --exclude` > `--ignore-file` / `.devsweepignore` > default ignores (`.git`, `.idea`, `.vscode`, `.hg`, `.svn`).
 
 ---
 
-## Contributing
+## Contributing & Security
 
-Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](https://github.com/vuloc080611/DevSweep/blob/main/CONTRIBUTING.md) for development setup, test commands, and commit guidelines, and [SECURITY.md](https://github.com/vuloc080611/DevSweep/blob/main/SECURITY.md) for reporting safety or security issues.
-
----
+Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](https://github.com/vuloc080611/DevSweep/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/vuloc080611/DevSweep/blob/main/SECURITY.md).
 
 ## License
 

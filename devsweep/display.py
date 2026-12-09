@@ -1,8 +1,9 @@
-"""Rich terminal UI formatting, tables, progress indicators, and prompts."""
+"""Rich terminal UI formatting, tables, dashboards, progress indicators, and prompts."""
 
 import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from rich import box
@@ -15,14 +16,17 @@ from rich.table import Table
 from rich.text import Text
 
 from devsweep.models import (
+    CacheCategory,
     DeleteResult,
     DockerCleanResult,
     DockerResource,
     DockerResourceType,
     FolderType,
+    GlobalCacheItem,
+    GlobalCleanResult,
     ScanResult,
 )
-from devsweep.utils import format_size
+from devsweep.utils import format_age, format_size
 
 FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.NODE_MODULES: "bold yellow",
@@ -30,9 +34,13 @@ FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.RUST_TARGET: "bold red",
     FolderType.DIST: "bold magenta",
     FolderType.BUILD: "bold blue",
+    FolderType.OUT: "blue",
     FolderType.PYCACHE: "green",
     FolderType.NEXT: "bright_cyan",
     FolderType.NUXT: "bright_green",
+    FolderType.SVELTE_KIT: "bright_red",
+    FolderType.ASTRO: "bright_magenta",
+    FolderType.ANGULAR: "red",
     FolderType.COVERAGE: "bright_magenta",
     FolderType.PYTEST_CACHE: "bright_blue",
     FolderType.GRADLE: "bold green",
@@ -40,6 +48,13 @@ FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.PARCEL_CACHE: "bright_yellow",
     FolderType.MYPY_CACHE: "cyan",
     FolderType.RUFF_CACHE: "magenta",
+    FolderType.TOX: "yellow",
+    FolderType.NOX: "yellow",
+    FolderType.HYPOTHESIS: "cyan",
+    FolderType.DART_TOOL: "bright_cyan",
+    FolderType.TERRAFORM: "bold magenta",
+    FolderType.DOTNET_BIN: "blue",
+    FolderType.DOTNET_OBJ: "bright_blue",
     FolderType.DIRECTORY: "white",
     FolderType.OTHER: "white",
 }
@@ -49,6 +64,20 @@ DOCKER_TYPE_STYLES: dict[DockerResourceType, str] = {
     DockerResourceType.CONTAINER: "bold cyan",
     DockerResourceType.VOLUME: "bold magenta",
     DockerResourceType.BUILD_CACHE: "bold blue",
+}
+
+CACHE_CATEGORY_STYLES: dict[CacheCategory, str] = {
+    CacheCategory.AI_ML: "bold magenta",
+    CacheCategory.PACKAGE_MANAGER: "bold yellow",
+    CacheCategory.BROWSER: "bold cyan",
+    CacheCategory.IDE_MOBILE: "bold blue",
+}
+
+CACHE_CATEGORY_LABELS: dict[CacheCategory, str] = {
+    CacheCategory.AI_ML: "AI / ML",
+    CacheCategory.PACKAGE_MANAGER: "Package Manager",
+    CacheCategory.BROWSER: "Browser / E2E",
+    CacheCategory.IDE_MOBILE: "IDE / Mobile",
 }
 
 _UTF_ICONS: dict[str, str] = {
@@ -61,6 +90,9 @@ _UTF_ICONS: dict[str, str] = {
     "dry_run": "🧪",
     "sparkle": "✨",
     "home": "🏠",
+    "shield": "🛡️",
+    "trash": "🗑️",
+    "chart": "📊",
 }
 
 _ASCII_ICONS: dict[str, str] = {
@@ -73,6 +105,9 @@ _ASCII_ICONS: dict[str, str] = {
     "dry_run": "[DRY RUN]",
     "sparkle": "[OK]",
     "home": "[HOME]",
+    "shield": "[SAFE]",
+    "trash": "[TRASH]",
+    "chart": "[AUDIT]",
 }
 
 
@@ -122,8 +157,25 @@ def _format_display_path(item_path: Path, base_path: Path | None) -> str:
         return str(item_path)
 
 
-def sort_scan_results(results: Sequence[ScanResult]) -> list[ScanResult]:
-    """Return scan results sorted by descending byte size, then path."""
+def _get_age_style(dt: datetime, now: datetime) -> str:
+    age_days = max(0.0, (now - dt).total_seconds() / 86400.0)
+    if age_days >= 30:
+        return "bold red"
+    if age_days >= 7:
+        return "yellow"
+    return "dim"
+
+
+def sort_scan_results(
+    results: Sequence[ScanResult],
+    sort_by: str = "size",
+) -> list[ScanResult]:
+    """Return scan results sorted by size (largest first), age (oldest first), or path."""
+    key = sort_by.lower().strip()
+    if key == "age":
+        return sorted(results, key=lambda item: (item.activity_time, -item.size_bytes, str(item.path)))
+    if key == "path":
+        return sorted(results, key=lambda item: (str(item.path).lower(), -item.size_bytes))
     return sorted(results, key=lambda item: (-item.size_bytes, str(item.path)))
 
 
@@ -179,8 +231,9 @@ def build_scan_table(
     results: Sequence[ScanResult],
     base_path: Path | None = None,
     show_index: bool = False,
+    sort_by: str = "size",
 ) -> Table:
-    """Build a Rich Table presenting scanned folders sorted largest-first."""
+    """Build a Rich Table presenting scanned folders with Path, Type, Age, and Size."""
     table = Table(
         title="Cleanable Developer Folders",
         box=box.ROUNDED,
@@ -193,19 +246,25 @@ def build_scan_table(
         table.add_column("#", justify="right", style="dim", no_wrap=True)
     table.add_column("Path", style="white", overflow="fold")
     table.add_column("Type", no_wrap=True)
+    table.add_column("Age", justify="right", no_wrap=True)
     table.add_column("Size", justify="right", style="bold green", no_wrap=True)
 
-    sorted_items = sort_scan_results(results)
+    now = datetime.now(tz=timezone.utc)
+    sorted_items = sort_scan_results(results, sort_by=sort_by)
     for idx, item in enumerate(sorted_items, start=1):
         type_label = _format_folder_type(item.folder_type)
         type_style = get_folder_style(item.folder_type)
         display_path = _format_display_path(item.path, base_path)
+        activity_dt = item.activity_time
+        age_label = format_age(activity_dt, now=now)
+        age_style = _get_age_style(activity_dt, now)
 
         row: list[Text | str] = []
         if show_index:
             row.append(str(idx))
         row.append(Text(display_path))
         row.append(Text(type_label, style=type_style))
+        row.append(Text(age_label, style=age_style))
         row.append(Text(format_size(item.size_bytes), style="bold green"))
         table.add_row(*row)
 
@@ -299,12 +358,50 @@ def show_smart_home_notice(
     active_console.print(notice)
 
 
+def show_skipped_tracked_notice(
+    tracked_paths: Sequence[Path],
+    console: Console | None = None,
+) -> None:
+    """Notify user when git-tracked build/dist/target folders were protected automatically."""
+    if not tracked_paths:
+        return
+    active_console = console or get_console()
+    shield = get_icon("shield", active_console)
+    detail = (
+        f"skipped {len(tracked_paths)} git-tracked folder(s) to protect source files "
+        "(pass --include-tracked to override)"
+    )
+    notice = Text.assemble((f"{shield} Git guard: ", "bold green"), (detail, "dim"))
+    active_console.print(notice)
+
+
+def show_protected_named_volumes_notice(
+    protected_names: Sequence[str],
+    console: Console | None = None,
+) -> None:
+    """Notify user when Docker named volumes were excluded by default to protect databases."""
+    if not protected_names:
+        return
+    active_console = console or get_console()
+    shield = get_icon("shield", active_console)
+    preview = ", ".join(protected_names[:3])
+    if len(protected_names) > 3:
+        preview = f"{preview} (+{len(protected_names) - 3} more)"
+    detail = (
+        f"protected {len(protected_names)} named volume(s) ({preview}) from cleanup. "
+        "Pass --include-named-volumes to inspect."
+    )
+    notice = Text.assemble((f"{shield} Docker safety: ", "bold green"), (detail, "dim"))
+    active_console.print(notice)
+
+
 def show_scan_results(
     results: list[ScanResult],
     console: Console | None = None,
     base_path: Path | None = None,
     show_index: bool = False,
     base_paths: Sequence[Path] | None = None,
+    sort_by: str = "size",
 ) -> None:
     """Render scan results as a styled Rich table and summary panel."""
     active_console = console or get_console()
@@ -334,7 +431,9 @@ def show_scan_results(
         )
         return
 
-    table = build_scan_table(results, base_path=effective_base, show_index=show_index)
+    table = build_scan_table(
+        results, base_path=effective_base, show_index=show_index, sort_by=sort_by
+    )
     panel = build_summary_panel(results, base_path=effective_base, base_paths=base_paths)
     active_console.print(table)
     active_console.print(panel)
@@ -357,20 +456,24 @@ def build_selection_table(
     table.add_column("Selected", justify="center", no_wrap=True)
     table.add_column("Path", style="white", overflow="fold")
     table.add_column("Type", no_wrap=True)
+    table.add_column("Age", justify="right", no_wrap=True)
     table.add_column("Size", justify="right", style="bold green", no_wrap=True)
 
+    now = datetime.now(tz=timezone.utc)
     for idx, item in enumerate(items, start=1):
         is_selected = idx in selected_indices
         marker = Text("[x]", style="bold green") if is_selected else Text("[ ]", style="dim")
         type_label = _format_folder_type(item.folder_type)
         type_style = get_folder_style(item.folder_type)
         display_path = _format_display_path(item.path, base_path)
+        activity_dt = item.activity_time
 
         table.add_row(
             str(idx),
             marker,
             Text(display_path),
             Text(type_label, style=type_style),
+            Text(format_age(activity_dt, now=now), style=_get_age_style(activity_dt, now)),
             Text(format_size(item.size_bytes), style="bold green"),
         )
 
@@ -410,10 +513,11 @@ def select_folders_interactive(
     results: Sequence[ScanResult],
     console: Console | None = None,
     base_path: Path | None = None,
+    sort_by: str = "size",
 ) -> list[ScanResult]:
-    """Prompt the user to interactively select folders with Select All / Select None."""
+    """Prompt the user to interactively select folders with Select All / Stale / None."""
     active_console = console or get_console()
-    ordered_items = sort_scan_results(results)
+    ordered_items = sort_scan_results(results, sort_by=sort_by)
     if not ordered_items:
         return []
 
@@ -437,7 +541,7 @@ def select_folders_interactive(
         active_console.print(
             Text(
                 "Commands: numbers/ranges (e.g. 1,3-5) to toggle | "
-                "'all' (Select All) | 'none' (Select None) | 'done' (or Enter) | 'q' (Cancel)",
+                "'all' | 'stale' (>30d) | 'none' | 'done' (or Enter) | 'q' (Cancel)",
                 style="dim",
             )
         )
@@ -454,6 +558,14 @@ def select_folders_interactive(
             return []
         if lowered in {"all", "a"}:
             selected_indices = set(range(1, total + 1))
+            continue
+        if lowered in {"stale", "s"}:
+            now = datetime.now(tz=timezone.utc)
+            selected_indices = {
+                idx
+                for idx, item in enumerate(ordered_items, start=1)
+                if (now - item.activity_time).total_seconds() >= 30 * 86400
+            }
             continue
         if lowered in {"none", "n"}:
             selected_indices.clear()
@@ -473,12 +585,15 @@ def select_folders_interactive(
 def confirm_deletion(
     selected: Sequence[ScanResult],
     console: Console | None = None,
+    *,
+    use_trash: bool = False,
 ) -> bool:
-    """Prompt user for explicit confirmation before deleting selected folders."""
+    """Prompt user for explicit confirmation before deleting or trashing selected folders."""
     active_console = console or get_console()
     total_size = sum(item.size_bytes for item in selected)
+    verb = "move to Trash" if use_trash else "delete"
     prompt_text = Text.assemble(
-        ("Are you sure you want to delete ", "bold yellow"),
+        (f"Are you sure you want to {verb} ", "bold yellow"),
         (f"{len(selected)}", "bold red"),
         (" folder(s) (", "bold yellow"),
         (format_size(total_size), "bold red"),
@@ -487,7 +602,8 @@ def confirm_deletion(
     active_console.print(prompt_text)
 
     try:
-        return Confirm.ask("Confirm deletion", console=active_console, default=False)
+        label = "Confirm move to Trash" if use_trash else "Confirm deletion"
+        return Confirm.ask(label, console=active_console, default=False)
     except (EOFError, KeyboardInterrupt):
         return False
 
@@ -496,10 +612,13 @@ def confirm_deletion(
 def deletion_progress(
     total: int,
     console: Console,
+    *,
+    use_trash: bool = False,
 ) -> Iterator[Callable[[Path, int, int], None]]:
-    """Display a Rich progress bar during folder deletion and yield a callback."""
+    """Display a Rich progress bar during folder deletion/trashing and yield a callback."""
     encoding = (console.encoding or "").lower()
     spinner_name = "dots" if encoding.startswith("utf") and not console.no_color else "line"
+    verb = "Moving to Trash" if use_trash else "Deleting"
 
     with Progress(
         SpinnerColumn(spinner_name=spinner_name, style="yellow"),
@@ -509,14 +628,14 @@ def deletion_progress(
         transient=True,
         console=console,
     ) as progress:
-        task_id = progress.add_task("Deleting folders...", total=max(total, 1))
+        task_id = progress.add_task(f"{verb} folders...", total=max(total, 1))
 
         def _on_progress(current_path: Path, index: int, total_items: int) -> None:
             safe_name = escape(current_path.name or str(current_path))
             progress.update(
                 task_id,
                 completed=index - 1,
-                description=f"Deleting {safe_name} ({index}/{total_items})...",
+                description=f"{verb} {safe_name} ({index}/{total_items})...",
             )
 
         yield _on_progress
@@ -528,10 +647,11 @@ def show_delete_summary(
     console: Console | None = None,
     base_path: Path | None = None,
 ) -> None:
-    """Display a detailed summary report after folder deletion completes."""
+    """Display a detailed summary report after folder deletion/trashing completes."""
     active_console = console or get_console()
     summary_text = Text()
-    summary_text.append("Deleted: ", style="bold")
+    action_label = "Moved to Trash: " if result.used_trash else "Deleted: "
+    summary_text.append(action_label, style="bold")
     summary_text.append(f"{result.deleted_count} folder(s)\n", style="bold cyan")
     summary_text.append("Freed space: ", style="bold")
     summary_text.append(f"{format_size(result.freed_bytes)}\n", style="bold green")
@@ -573,6 +693,9 @@ def show_delete_summary(
         skip_line = Text("  [Skipped] ", style="bold yellow")
         skip_line.append(f"{display_path}: {reason}")
         active_console.print(skip_line)
+
+
+# ---- Docker UI ----
 
 
 def get_docker_style(resource_type: DockerResourceType | str) -> str:
@@ -617,7 +740,8 @@ def build_docker_table(
             )
         row.append(Text(item.name))
         row.append(Text(item.resource_type.value, style=get_docker_style(item.resource_type)))
-        row.append(Text(item.status or "-"))
+        status_style = "bold red" if item.is_named_volume else "dim"
+        row.append(Text(item.status or "-", style=status_style))
         row.append(Text(format_size(item.size_bytes), style="bold green"))
         table.add_row(*row)
 
@@ -740,6 +864,17 @@ def confirm_docker_deletion(
     """Prompt user for explicit confirmation before cleaning Docker resources."""
     active_console = console or get_console()
     total_size = sum(item.size_bytes for item in selected)
+    named_count = sum(1 for item in selected if item.is_named_volume)
+    if named_count > 0:
+        warn_icon = get_icon("warn", active_console)
+        active_console.print(
+            Text(
+                f"{warn_icon} WARNING: Selection includes {named_count} NAMED volume(s) "
+                "which may contain database data!",
+                style="bold red",
+            )
+        )
+
     prompt_text = Text.assemble(
         ("Are you sure you want to remove ", "bold yellow"),
         (f"{len(selected)}", "bold red"),
@@ -835,6 +970,380 @@ def show_docker_clean_summary(
         active_console.print(skip_line)
 
 
+# ---- Global / AI Caches UI ----
+
+
+def build_global_cache_table(
+    items: Sequence[GlobalCacheItem],
+    selected_indices: set[int] | None = None,
+) -> Table:
+    """Build a Rich Table displaying discovered global developer and AI/ML caches."""
+    is_selectable = selected_indices is not None
+    table = Table(
+        title="Select Global Caches to Clean" if is_selectable else "Global Developer & AI Caches",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    if is_selectable:
+        table.add_column("#", justify="right", style="dim", no_wrap=True)
+        table.add_column("Selected", justify="center", no_wrap=True)
+    table.add_column("Cache", style="white", overflow="fold")
+    table.add_column("Category", no_wrap=True)
+    table.add_column("Path", style="dim", overflow="fold")
+    table.add_column("Size", justify="right", style="bold green", no_wrap=True)
+
+    for idx, item in enumerate(items, start=1):
+        row: list[Text | str] = []
+        if is_selectable and selected_indices is not None:
+            row.append(str(idx))
+            row.append(
+                Text("[x]", style="bold green")
+                if idx in selected_indices
+                else Text("[ ]", style="dim")
+            )
+        label = item.name if item.safe_direct_delete else f"{item.name} [tool-managed]"
+        row.append(Text(label))
+        row.append(
+            Text(
+                CACHE_CATEGORY_LABELS.get(item.category, item.category.value),
+                style=CACHE_CATEGORY_STYLES.get(item.category, "white"),
+            )
+        )
+        row.append(Text(str(item.path)))
+        row.append(Text(format_size(item.size_bytes), style="bold green"))
+        table.add_row(*row)
+
+    return table
+
+
+def show_global_caches(
+    items: Sequence[GlobalCacheItem],
+    console: Console | None = None,
+) -> None:
+    """Render discovered global developer and AI/ML caches."""
+    active_console = console or get_console()
+    if not items:
+        active_console.print(
+            Panel(
+                Text(
+                    "No reclaimable global developer or AI caches found (0 items, 0 B).",
+                    style="green",
+                ),
+                title="Global Cache Summary",
+                border_style="green",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+
+    active_console.print(build_global_cache_table(items))
+    total_bytes = sum(item.size_bytes for item in items)
+    summary = Text()
+    summary.append("Caches found: ", style="bold")
+    summary.append(f"{len(items)}", style="bold cyan")
+    summary.append("   |   ", style="dim")
+    summary.append("Total reclaimable: ", style="bold")
+    summary.append(format_size(total_bytes), style="bold green")
+    active_console.print(
+        Panel(summary, title="Global Cache Summary", border_style="cyan", box=box.ROUNDED, expand=False)
+    )
+
+
+def select_global_caches_interactive(
+    items: Sequence[GlobalCacheItem],
+    console: Console | None = None,
+) -> list[GlobalCacheItem]:
+    """Interactively select global developer/AI caches to clean."""
+    active_console = console or get_console()
+    ordered = list(items)
+    if not ordered:
+        return []
+
+    total = len(ordered)
+    selected_indices: set[int] = set()
+
+    while True:
+        active_console.print(build_global_cache_table(ordered, selected_indices=selected_indices))
+        selected_bytes = sum(ordered[idx - 1].size_bytes for idx in selected_indices)
+        active_console.print(
+            Text.assemble(
+                ("Selected: ", "bold"),
+                (f"{len(selected_indices)}/{total}", "bold cyan"),
+                ("   |   ", "dim"),
+                ("Size: ", "bold"),
+                (format_size(selected_bytes), "bold green"),
+            )
+        )
+        active_console.print(
+            Text(
+                "Commands: numbers/ranges (e.g. 1,3-5) to toggle | "
+                "'all' | 'none' | 'done' (or Enter) | 'q' (Cancel)",
+                style="dim",
+            )
+        )
+
+        try:
+            choice = Prompt.ask("Selection", console=active_console, default="done").strip()
+        except (EOFError, KeyboardInterrupt):
+            return []
+
+        lowered = choice.lower()
+        if lowered in {"", "done", "d", "ok"}:
+            break
+        if lowered in {"q", "quit", "cancel"}:
+            return []
+        if lowered in {"all", "a"}:
+            selected_indices = set(range(1, total + 1))
+            continue
+        if lowered in {"none", "n"}:
+            selected_indices.clear()
+            continue
+
+        try:
+            toggled = parse_index_tokens(choice, total)
+        except ValueError as exc:
+            show_error(str(exc), console=active_console)
+            continue
+
+        selected_indices.symmetric_difference_update(toggled)
+
+    return [ordered[idx - 1] for idx in sorted(selected_indices)]
+
+
+def confirm_global_clean(
+    selected: Sequence[GlobalCacheItem],
+    console: Console | None = None,
+    *,
+    use_trash: bool = False,
+) -> bool:
+    """Confirm global cache cleanup."""
+    active_console = console or get_console()
+    total_size = sum(item.size_bytes for item in selected)
+    verb = "move to Trash / clean" if use_trash else "clean"
+    prompt_text = Text.assemble(
+        (f"Are you sure you want to {verb} ", "bold yellow"),
+        (f"{len(selected)}", "bold red"),
+        (" global cache(s) (", "bold yellow"),
+        (format_size(total_size), "bold red"),
+        (")?", "bold yellow"),
+    )
+    active_console.print(prompt_text)
+
+    try:
+        return Confirm.ask("Confirm global cache cleanup", console=active_console, default=False)
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+@contextmanager
+def global_clean_progress(
+    total: int,
+    console: Console,
+) -> Iterator[Callable[[GlobalCacheItem, int, int], None]]:
+    """Display progress bar while cleaning global caches."""
+    encoding = (console.encoding or "").lower()
+    spinner_name = "dots" if encoding.startswith("utf") and not console.no_color else "line"
+
+    with Progress(
+        SpinnerColumn(spinner_name=spinner_name, style="yellow"),
+        TextColumn("[bold yellow]{task.description}[/bold yellow]"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        transient=True,
+        console=console,
+    ) as progress:
+        task_id = progress.add_task("Cleaning global caches...", total=max(total, 1))
+
+        def _on_progress(item: GlobalCacheItem, index: int, total_items: int) -> None:
+            progress.update(
+                task_id,
+                completed=index - 1,
+                description=f"Cleaning {escape(item.name)} ({index}/{total_items})...",
+            )
+
+        yield _on_progress
+        progress.update(task_id, completed=max(total, 1))
+
+
+def show_global_clean_summary(
+    result: GlobalCleanResult,
+    console: Console | None = None,
+) -> None:
+    """Render summary after global cache cleanup."""
+    active_console = console or get_console()
+    summary_text = Text()
+    summary_text.append("Cleaned: ", style="bold")
+    summary_text.append(f"{result.cleaned_count} cache(s)\n", style="bold cyan")
+    summary_text.append("Reclaimed space: ", style="bold")
+    summary_text.append(f"{format_size(result.reclaimed_bytes)}\n", style="bold green")
+    summary_text.append("Errors: ", style="bold")
+    summary_text.append(
+        str(result.failed_count),
+        style="bold red" if result.failed_count > 0 else "bold green",
+    )
+    if result.skipped_count > 0:
+        summary_text.append("   |   ", style="dim")
+        summary_text.append("Skipped: ", style="bold")
+        summary_text.append(str(result.skipped_count), style="bold yellow")
+
+    border = "red" if result.failed_count else ("yellow" if result.skipped_count else "green")
+    active_console.print(
+        Panel(
+            summary_text,
+            title="Global Cache Cleanup Summary",
+            border_style=border,
+            box=box.ROUNDED,
+            expand=False,
+        )
+    )
+    for name, reason in result.failed:
+        active_console.print(Text.assemble(("  [Failed] ", "bold red"), (f"{name}: {reason}", "")))
+    for name, reason in result.skipped:
+        active_console.print(Text.assemble(("  [Skipped] ", "bold yellow"), (f"{name}: {reason}", "")))
+
+
+# ---- Unified Audit Dashboard & Stats UI ----
+
+
+def show_audit_dashboard(
+    *,
+    project_items: Sequence[ScanResult],
+    global_items: Sequence[GlobalCacheItem],
+    docker_items: Sequence[DockerResource],
+    docker_available: bool,
+    disk_free_bytes: int | None = None,
+    disk_total_bytes: int | None = None,
+    console: Console | None = None,
+) -> None:
+    """Render the unified DevSweep Audit X-Ray dashboard across all bloat categories."""
+    active_console = console or get_console()
+    proj_bytes = sum(i.size_bytes for i in project_items)
+    ai_items = [i for i in global_items if i.category == CacheCategory.AI_ML]
+    pkg_items = [i for i in global_items if i.category != CacheCategory.AI_ML]
+    ai_bytes = sum(i.size_bytes for i in ai_items)
+    pkg_bytes = sum(i.size_bytes for i in pkg_items)
+    docker_bytes = sum(i.size_bytes for i in docker_items)
+    total_bytes = proj_bytes + ai_bytes + pkg_bytes + docker_bytes
+
+    buckets: list[tuple[str, int, int, str, str]] = [
+        ("Project Artifacts", len(project_items), proj_bytes, "bold yellow", "devsweep clean --trash -i"),
+        ("Global Caches", len(pkg_items), pkg_bytes, "bold cyan", "devsweep global clean -i"),
+        ("AI / ML Caches", len(ai_items), ai_bytes, "bold magenta", "devsweep global clean -c ai"),
+        (
+            "Docker Unused" if docker_available else "Docker (offline)",
+            len(docker_items),
+            docker_bytes,
+            "bold blue",
+            "devsweep docker clean -i",
+        ),
+    ]
+
+    bar_char = "█" if _supports_unicode_icons(active_console) else "#"
+    empty_char = "░" if _supports_unicode_icons(active_console) else "-"
+    bar_width = 16
+
+    table = Table(
+        title="DevSweep Disk Audit X-Ray",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Category", style="bold")
+    table.add_column("Items", justify="right", no_wrap=True)
+    table.add_column("Reclaimable", justify="right", style="bold green", no_wrap=True)
+    table.add_column("Share", no_wrap=True)
+    table.add_column("Next Step", style="dim")
+
+    for label, count, size, style, cmd in buckets:
+        ratio = (size / total_bytes) if total_bytes > 0 else 0.0
+        filled = round(ratio * bar_width)
+        bar = bar_char * filled + empty_char * (bar_width - filled)
+        pct = f"{ratio * 100:4.0f}%"
+        table.add_row(
+            Text(label, style=style),
+            str(count),
+            Text(format_size(size), style="bold green" if size > 0 else "dim"),
+            Text.assemble((bar, style if size > 0 else "dim"), (f" {pct}", "dim")),
+            Text(cmd if size > 0 else "-"),
+        )
+
+    active_console.print(table)
+
+    summary = Text()
+    summary.append("Total reclaimable: ", style="bold")
+    summary.append(f"{format_size(total_bytes)}\n", style="bold green")
+    if disk_free_bytes is not None and disk_total_bytes is not None and disk_total_bytes > 0:
+        after_free = disk_free_bytes + total_bytes
+        summary.append("Disk free now:     ", style="bold")
+        summary.append(f"{format_size(disk_free_bytes)}", style="yellow")
+        summary.append("  ->  after sweep: ", style="dim")
+        summary.append(f"{format_size(after_free)}", style="bold green")
+        summary.append(f" / {format_size(disk_total_bytes)}", style="dim")
+
+    active_console.print(
+        Panel(
+            summary,
+            title="Audit Summary",
+            border_style="cyan",
+            box=box.ROUNDED,
+            expand=False,
+        )
+    )
+
+
+def show_stats_panel(
+    summary: dict[str, object],
+    console: Console | None = None,
+) -> None:
+    """Render DevSweep lifetime disk-savings stats."""
+    active_console = console or get_console()
+    total_sweeps = int(summary.get("total_sweeps", 0))  # type: ignore[call-overload]
+    total_items = int(summary.get("total_items_cleaned", 0))  # type: ignore[call-overload]
+    total_freed = int(summary.get("total_freed_bytes", 0))  # type: ignore[call-overload]
+    biggest = int(summary.get("biggest_sweep_bytes", 0))  # type: ignore[call-overload]
+
+    if total_sweeps == 0:
+        active_console.print(
+            Panel(
+                Text(
+                    "No cleanup runs recorded yet. Run `devsweep clean` or `devsweep docker clean` "
+                    "to start tracking reclaimed disk space!",
+                    style="dim",
+                ),
+                title="DevSweep Lifetime Stats",
+                border_style="cyan",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+
+    body = Text()
+    body.append("Lifetime reclaimed: ", style="bold")
+    body.append(f"{format_size(total_freed)}\n", style="bold green")
+    body.append("Total sweeps:       ", style="bold")
+    body.append(f"{total_sweeps}", style="bold cyan")
+    body.append("   |   ", style="dim")
+    body.append("Items cleaned: ", style="bold")
+    body.append(f"{total_items}\n", style="bold cyan")
+    body.append("Biggest single win: ", style="bold")
+    body.append(format_size(biggest), style="bold yellow")
+
+    active_console.print(
+        Panel(
+            body,
+            title="DevSweep Lifetime Stats",
+            border_style="green",
+            box=box.ROUNDED,
+            expand=False,
+        )
+    )
+
+
 def show_error(
     message: str,
     console: Console | None = None,
@@ -860,12 +1369,17 @@ def show_error(
     )
 
 
+# ---- JSON Formatters ----
+
+
 def format_scan_results_json(
     results: Sequence[ScanResult],
     targets: Sequence[Path] | None = None,
+    *,
+    sort_by: str = "size",
 ) -> str:
     """Serialize discovered folder scan results into a deterministic JSON payload."""
-    ordered = sort_scan_results(results)
+    ordered = sort_scan_results(results, sort_by=sort_by)
     total_reclaimable = sum(item.size_bytes for item in ordered)
     payload: dict[str, object] = {
         "targets": [str(target) for target in targets] if targets is not None else [],
@@ -879,6 +1393,8 @@ def format_scan_results_json(
                 "size_bytes": item.size_bytes,
                 "size_human": format_size(item.size_bytes),
                 "modified_time": item.modified_time.isoformat(),
+                "activity_time": item.activity_time.isoformat(),
+                "marker_verified": item.marker_verified,
             }
             for item in ordered
         ],
@@ -886,7 +1402,11 @@ def format_scan_results_json(
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
-def format_docker_results_json(resources: Sequence[DockerResource]) -> str:
+def format_docker_results_json(
+    resources: Sequence[DockerResource],
+    *,
+    protected_named_volumes: Sequence[str] = (),
+) -> str:
     """Serialize unused Docker scan results into a deterministic JSON payload."""
     ordered = list(resources)
     total_reclaimable = sum(item.size_bytes for item in ordered)
@@ -894,6 +1414,7 @@ def format_docker_results_json(resources: Sequence[DockerResource]) -> str:
         "count": len(ordered),
         "total_reclaimable_bytes": total_reclaimable,
         "total_reclaimable_human": format_size(total_reclaimable),
+        "protected_named_volumes": list(protected_named_volumes),
         "resources": [
             {
                 "resource_id": item.resource_id,
@@ -902,8 +1423,80 @@ def format_docker_results_json(resources: Sequence[DockerResource]) -> str:
                 "size_bytes": item.size_bytes,
                 "size_human": format_size(item.size_bytes),
                 "status": item.status,
+                "is_named_volume": item.is_named_volume,
             }
             for item in ordered
         ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_global_caches_json(items: Sequence[GlobalCacheItem]) -> str:
+    """Serialize discovered global developer and AI/ML caches into JSON."""
+    ordered = list(items)
+    total_reclaimable = sum(item.size_bytes for item in ordered)
+    payload: dict[str, object] = {
+        "count": len(ordered),
+        "total_reclaimable_bytes": total_reclaimable,
+        "total_reclaimable_human": format_size(total_reclaimable),
+        "caches": [
+            {
+                "cache_id": item.cache_id,
+                "name": item.name,
+                "category": item.category.value,
+                "path": str(item.path),
+                "size_bytes": item.size_bytes,
+                "size_human": format_size(item.size_bytes),
+                "description": item.description,
+                "safe_direct_delete": item.safe_direct_delete,
+                "native_clean_cmd": list(item.native_clean_cmd) if item.native_clean_cmd else None,
+            }
+            for item in ordered
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_audit_json(
+    *,
+    project_items: Sequence[ScanResult],
+    global_items: Sequence[GlobalCacheItem],
+    docker_items: Sequence[DockerResource],
+    docker_available: bool,
+    disk_free_bytes: int | None = None,
+    disk_total_bytes: int | None = None,
+) -> str:
+    """Serialize unified audit dashboard into machine-readable JSON."""
+    proj_bytes = sum(i.size_bytes for i in project_items)
+    global_bytes = sum(i.size_bytes for i in global_items)
+    docker_bytes = sum(i.size_bytes for i in docker_items)
+    total_bytes = proj_bytes + global_bytes + docker_bytes
+
+    payload: dict[str, object] = {
+        "total_reclaimable_bytes": total_bytes,
+        "total_reclaimable_human": format_size(total_bytes),
+        "disk_free_bytes": disk_free_bytes,
+        "disk_total_bytes": disk_total_bytes,
+        "categories": {
+            "projects": {"count": len(project_items), "bytes": proj_bytes},
+            "global_caches": {"count": len(global_items), "bytes": global_bytes},
+            "docker": {
+                "available": docker_available,
+                "count": len(docker_items),
+                "bytes": docker_bytes,
+            },
+        },
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_stats_json(summary: dict[str, object]) -> str:
+    """Serialize lifetime cleanup statistics into JSON."""
+    total_freed = int(summary.get("total_freed_bytes", 0))  # type: ignore[call-overload]
+    biggest = int(summary.get("biggest_sweep_bytes", 0))  # type: ignore[call-overload]
+    payload: dict[str, object] = {
+        **summary,
+        "total_freed_human": format_size(total_freed),
+        "biggest_sweep_human": format_size(biggest),
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
