@@ -340,6 +340,35 @@ def test_cli_scan_json_output_and_empty_state(tmp_path: Path) -> None:
     assert payload["items"][1]["size_bytes"] == 1024
 
 
+def test_cli_scan_json_output_file(tmp_path: Path) -> None:
+    """Verify `scan --json --output FILE` writes the same report to disk and keeps stdout clean."""
+    nm = tmp_path / "web" / "node_modules"
+    nm.mkdir(parents=True)
+    (nm / "bundle.js").write_bytes(b"a" * 3072)
+    report = tmp_path / "reports" / "scan.json"
+
+    res = runner.invoke(app, ["scan", str(tmp_path), "--json", "--output", str(report)])
+    assert res.exit_code == 0
+    assert res.stdout.strip() == ""
+    assert "Report written to" in _plain(res.output)
+
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["targets"] == [str(tmp_path.resolve())]
+    assert payload["count"] == 1
+    assert payload["total_reclaimable_bytes"] == 3072
+    assert payload["items"][0]["path"] == str(nm.resolve())
+    assert payload["items"][0]["folder_type"] == "node_modules"
+
+
+def test_cli_scan_output_needs_json(tmp_path: Path) -> None:
+    """Verify `--output` without `--json` is refused instead of writing a half report."""
+    report = tmp_path / "scan.json"
+    res = runner.invoke(app, ["scan", str(tmp_path), "--output", str(report)])
+    assert res.exit_code == 2
+    assert "--output needs --json" in _plain(res.output)
+    assert not report.exists()
+
+
 def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
     """Verify repeatable `--type` filters work on scan, scan --json, and clean."""
     nm = tmp_path / "web" / "node_modules"

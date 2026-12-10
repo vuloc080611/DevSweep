@@ -338,7 +338,8 @@ def version(
         "  devsweep scan .\n\n"
         "  devsweep scan ~/projects --older-than 30d --sort age\n\n"
         "  devsweep scan ./workspace --type node_modules --min-size 50MB --top 10\n\n"
-        "  devsweep scan ./workspace --json"
+        "  devsweep scan ./workspace --json\n\n"
+        "  devsweep scan ./workspace --json --output report.json"
     )
 )
 def scan(
@@ -416,6 +417,14 @@ def scan(
         bool,
         typer.Option("--json", help="Output scan results as machine-readable JSON."),
     ] = False,
+    output_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Write the --json report to this file instead of standard output.",
+        ),
+    ] = None,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -423,6 +432,9 @@ def scan(
 ) -> None:
     """Scan one or more directories and display cleanable folders."""
     active_console = _resolve_console(ctx, no_color=no_color)
+    if output_file is not None and not json_output:
+        typer.echo("Error: --output needs --json, so the report is machine-readable.", err=True)
+        raise typer.Exit(code=2)
     if dry_run and not json_output:
         show_dry_run_banner(active_console)
 
@@ -442,7 +454,17 @@ def scan(
         quiet=json_output,
     )
     if json_output:
-        typer.echo(format_scan_results_json(results, targets=expanded_roots, sort_by=eff_sort))
+        payload = format_scan_results_json(results, targets=expanded_roots, sort_by=eff_sort)
+        if output_file is None:
+            typer.echo(payload)
+            return
+        try:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            output_file.write_text(payload + "\n", encoding="utf-8")
+        except OSError as exc:
+            typer.echo(f"Error: could not write {output_file}: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(f"Report written to {output_file}", err=True)
         return
 
     if skipped_tracked:
