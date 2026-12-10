@@ -67,6 +67,7 @@ from devsweep.scanner import (
     scan_paths,
 )
 from devsweep.stats import load_history, record_sweep, reset_history, summarize_history
+from devsweep.tui import is_interactive_tty, run_tui_selector
 from devsweep.utils import parse_duration, parse_size, resolve_user_path
 
 _VALID_SORTS = frozenset({"size", "age", "path"})
@@ -576,9 +577,18 @@ def clean(
         return
 
     if interactive:
-        selected = select_folders_interactive(
-            results, console=active_console, base_path=single_base, sort_by=eff_sort
-        )
+        if is_interactive_tty():
+            selected, use_trash = run_tui_selector(
+                results,
+                console=active_console,
+                base_path=single_base,
+                sort_by=eff_sort,
+                use_trash=use_trash,
+            )
+        else:
+            selected = select_folders_interactive(
+                results, console=active_console, base_path=single_base, sort_by=eff_sort
+            )
         if not selected:
             active_console.print(Text("No folders selected. Nothing to clean.", style="yellow"))
             return
@@ -1068,6 +1078,134 @@ def audit(
         disk_total_bytes=disk_total,
         console=active_console,
     )
+
+
+@app.command(
+    epilog="Examples:\n\n  devsweep tui .\n\n  devsweep tui ~/projects --older-than 30d",
+)
+def tui(
+    ctx: typer.Context,
+    paths: Annotated[
+        list[Path] | None,
+        typer.Argument(help="One or more directory paths to open in the interactive TUI."),
+    ] = None,
+    max_depth: Annotated[
+        int | None,
+        typer.Option("--max-depth", "-d", min=0, help="Maximum directory depth to scan."),
+    ] = None,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option("--exclude", "-e", help="Directory name or glob pattern to exclude."),
+    ] = None,
+    folder_types: Annotated[
+        list[str] | None,
+        typer.Option("--type", "-t", help="Only include specific artifact types."),
+    ] = None,
+    min_size: Annotated[
+        str | None,
+        typer.Option("--min-size", help="Only include folders at least this large (e.g. 50MB)."),
+    ] = None,
+    older_than: Annotated[
+        str | None,
+        typer.Option("--older-than", "--older", help="Only include stale projects (e.g. 30d)."),
+    ] = None,
+    sort_by: Annotated[
+        str | None,
+        typer.Option("--sort", help="Initial sort mode: size, age, or path."),
+    ] = None,
+    trash: Annotated[
+        bool,
+        typer.Option(
+            "--trash/--permanent",
+            "-T",
+            help="Default deletion mode in TUI (Trash by default; toggle live with 't').",
+        ),
+    ] = True,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", "-n", help="Preview selected items without deleting files."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Launch the full keyboard-driven interactive TUI (↑/↓, Space, /, sort, Trash toggle)."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    if dry_run:
+        show_dry_run_banner(active_console)
+
+    expanded_roots, single_base, results, eff_sort, skipped_tracked = _run_scan(
+        paths=paths,
+        max_depth=max_depth,
+        exclude=exclude,
+        ignore_file=None,
+        console=active_console,
+        folder_types=folder_types,
+        min_size=min_size,
+        older_than=older_than,
+        sort_by=sort_by,
+    )
+    if skipped_tracked:
+        show_skipped_tracked_notice(skipped_tracked, console=active_console)
+
+    if not results:
+        show_scan_results(
+            [],
+            console=active_console,
+            base_path=single_base,
+            base_paths=expanded_roots,
+            sort_by=eff_sort,
+        )
+        return
+
+    selected, use_trash = run_tui_selector(
+        results,
+        console=active_console,
+        base_path=single_base,
+        sort_by=eff_sort,
+        use_trash=trash,
+    )
+    if not selected:
+        active_console.print(Text("No folders selected. Nothing to clean.", style="yellow"))
+        return
+
+    if dry_run:
+        active_console.print(
+            build_summary_panel(
+                selected,
+                base_path=single_base,
+                base_paths=expanded_roots,
+                title="Dry-Run TUI Selection Summary",
+            )
+        )
+        return
+
+    if not confirm_deletion(selected, console=active_console, use_trash=use_trash):
+        active_console.print(Text("Cleanup cancelled.", style="yellow"))
+        return
+
+    target_paths = [item.path for item in selected]
+    size_map = {item.path: item.size_bytes for item in selected}
+    with deletion_progress(len(target_paths), active_console, use_trash=use_trash) as on_progress:
+        delete_result = delete_folders(
+            target_paths,
+            allowed_roots=expanded_roots,
+            sizes=size_map,
+            require_cleanable=True,
+            use_trash=use_trash,
+            on_progress=on_progress,
+        )
+
+    record_sweep(
+        command="tui",
+        items_cleaned=delete_result.deleted_count,
+        freed_bytes=delete_result.freed_bytes,
+        used_trash=use_trash,
+    )
+    show_delete_summary(delete_result, console=active_console, base_path=single_base)
+    if delete_result.has_errors:
+        raise typer.Exit(code=1)
 
 
 @app.command(

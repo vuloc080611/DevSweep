@@ -109,11 +109,14 @@ devsweep --help
 
 ## Usage Examples
 
-### 1. Full Disk X-Ray Audit
+### 1. Full Disk X-Ray Audit & Keyboard TUI
 
 ```bash
 # Audit current workspace + global/AI caches + Docker in one shot
 devsweep audit ~
+
+# Launch the full keyboard-driven interactive TUI (↑/↓, Space, /, sort, Trash toggle)
+devsweep tui ~/projects
 
 # Machine-readable JSON output
 devsweep audit ~ --json

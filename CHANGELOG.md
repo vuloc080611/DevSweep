@@ -4,6 +4,11 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-10
+
+### Added
+- **Full Keyboard-Driven Interactive TUI (`devsweep tui` & TTY-aware `devsweep clean -i`)**: Zero-dependency cross-platform TUI built on Rich `Live` + `msvcrt`/`termios` with `↑`/`↓` (`j`/`k`) navigation, `Space` toggle with live reclaimable space counter, `a` select all, `o` select stale (`>30d`), `n` select none, `s` live sort cycling (`size` → `age` → `path`), `t` live Trash/Permanent mode toggle, `/` live search filtering, `Enter` confirm, and automatic fallback to numeric prompts in non-TTY/CI environments.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
