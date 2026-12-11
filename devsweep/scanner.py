@@ -815,6 +815,16 @@ def filter_by_min_age(
     return [item for item in results if item.activity_time <= cutoff]
 
 
+def filter_out_folder_types(
+    results: list[ScanResult],
+    excluded_types: set[FolderType] | None,
+) -> list[ScanResult]:
+    """Exclude scan results matching any folder type in `excluded_types`."""
+    if not excluded_types:
+        return list(results)
+    return [item for item in results if item.folder_type not in excluded_types]
+
+
 def calculate_total_size(results: Sequence[ScanResult]) -> int:
     """Return the sum of size_bytes across the given ScanResult items."""
     return sum(item.size_bytes for item in results)

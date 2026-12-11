@@ -402,6 +402,7 @@ def show_scan_results(
     show_index: bool = False,
     base_paths: Sequence[Path] | None = None,
     sort_by: str = "size",
+    summary_only: bool = False,
 ) -> None:
     """Render scan results as a styled Rich table and summary panel."""
     active_console = console or get_console()
@@ -431,11 +432,12 @@ def show_scan_results(
         )
         return
 
-    table = build_scan_table(
-        results, base_path=effective_base, show_index=show_index, sort_by=sort_by
-    )
     panel = build_summary_panel(results, base_path=effective_base, base_paths=base_paths)
-    active_console.print(table)
+    if not summary_only:
+        table = build_scan_table(
+            results, base_path=effective_base, show_index=show_index, sort_by=sort_by
+        )
+        active_console.print(table)
     active_console.print(panel)
 
 

@@ -63,6 +63,7 @@ from devsweep.scanner import (
     expand_scan_roots,
     filter_by_min_age,
     filter_by_min_size,
+    filter_out_folder_types,
     parse_folder_types,
     scan_paths,
 )
@@ -144,6 +145,7 @@ def _run_scan(
     console: Console,
     *,
     folder_types: list[str] | None = None,
+    exclude_types: list[str] | None = None,
     min_size: str | None = None,
     older_than: str | None = None,
     sort_by: str | None = None,
@@ -175,11 +177,12 @@ def _run_scan(
 
     try:
         parsed_types = parse_folder_types(folder_types)
+        parsed_exclude_types = parse_folder_types(exclude_types)
     except ValueError as exc:
         show_error(
             str(exc),
             console=console,
-            hint="Use repeatable --type values such as: --type node_modules --type pycache.",
+            hint="Use repeatable --type / --exclude-type values such as: node_modules, venv, pycache.",
         )
         raise typer.Exit(code=1) from exc
 
@@ -283,6 +286,7 @@ def _run_scan(
                     skipped_tracked=skipped_tracked,
                 )
 
+    results = filter_out_folder_types(results, parsed_exclude_types)
     results = filter_by_min_size(results, min_size_bytes)
     results = filter_by_min_age(results, min_age)
     results = sort_scan_results(results, sort_by=eff_sort)
@@ -368,6 +372,14 @@ def scan(
             help="Only include specific artifact types (repeatable or comma-separated).",
         ),
     ] = None,
+    exclude_types: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--exclude-type",
+            "-X",
+            help="Exclude specific artifact types (repeatable or comma-separated, e.g. -X venv).",
+        ),
+    ] = None,
     min_size: Annotated[
         str | None,
         typer.Option("--min-size", help="Only include folders at least this large (e.g. 50MB, 1GB)."),
@@ -409,6 +421,14 @@ def scan(
             help="Path to a custom gitignore-style ignore file (overrides .devsweepignore).",
         ),
     ] = None,
+    summary_only: Annotated[
+        bool,
+        typer.Option(
+            "--summary-only",
+            "-s",
+            help="Show only the compact summary panel without listing every folder.",
+        ),
+    ] = False,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", "-n", help="Preview cleanable folders without deleting anything."),
@@ -445,6 +465,7 @@ def scan(
         ignore_file=ignore_file,
         console=active_console,
         folder_types=folder_types,
+        exclude_types=exclude_types,
         min_size=min_size,
         older_than=older_than,
         sort_by=sort_by,
@@ -476,6 +497,7 @@ def scan(
         base_path=single_base,
         base_paths=expanded_roots,
         sort_by=eff_sort,
+        summary_only=summary_only,
     )
 
 
@@ -504,6 +526,10 @@ def clean(
     folder_types: Annotated[
         list[str] | None,
         typer.Option("--type", "-t", help="Only clean specific artifact types."),
+    ] = None,
+    exclude_types: Annotated[
+        list[str] | None,
+        typer.Option("--exclude-type", "-X", help="Exclude specific artifact types (e.g. -X venv)."),
     ] = None,
     min_size: Annotated[
         str | None,
@@ -577,6 +603,7 @@ def clean(
         ignore_file=ignore_file,
         console=active_console,
         folder_types=folder_types,
+        exclude_types=exclude_types,
         min_size=min_size,
         older_than=older_than,
         sort_by=sort_by,
