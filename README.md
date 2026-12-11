@@ -137,6 +137,19 @@ devsweep clean ~/projects --older-than 30d --trash --interactive
 # Strict project-marker verification (requires Cargo.toml / package.json for target/build/dist)
 devsweep scan ~/projects --strict-markers
 
+# Show only the compact summary panel without listing every path
+devsweep scan ~/projects --summary-only
+
+# Clean everything EXCEPT Python virtualenvs
+devsweep clean ~/projects --exclude-type venv --trash --interactive
+
+# Generate and inspect a starter devsweep.toml configuration
+devsweep config init
+devsweep config show
+
+# Save JSON reports to disk (supported on scan, audit, docker scan, and global scan)
+devsweep audit ~ --json --output audit-report.json
+
 # Filter by specific artifact categories
 devsweep clean ./workspace --type node_modules --type pycache --trash --yes
 

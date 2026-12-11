@@ -4,6 +4,15 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-11
+
+### Added
+- **Summary-Only Scan Mode (`--summary-only` / `-s`, `#12`)**: Prints only the compact summary panel (total folders and reclaimable space) without listing every path.
+- **Exclude Artifact Types (`--exclude-type` / `-X`)**: Skip specific artifact categories during `scan` and `clean` (e.g., `devsweep clean . --exclude-type venv --trash`).
+- **Additional Frontend & Mobile Caches (`.vite`, `.expo`, `#13`)**: Expanded scanner detection and Rich styling for Vite and React Native / Expo build caches.
+- **Unified JSON File Export (`--output` / `-o`, `#14`)**: Save machine-readable JSON reports directly to disk across `devsweep scan`, `devsweep audit`, `devsweep docker scan`, and `devsweep global scan`.
+- **Configuration CLI (`devsweep config init` & `devsweep config show`)**: Generate a starter `devsweep.toml` (workspace or `--global`) and inspect active configuration settings with a single command.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
