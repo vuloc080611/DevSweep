@@ -808,6 +808,16 @@ def filter_by_min_size(
     return [item for item in results if item.size_bytes >= min_size_bytes]
 
 
+def filter_by_max_size(
+    results: list[ScanResult],
+    max_size_bytes: int | None,
+) -> list[ScanResult]:
+    """Filter scan results to include only folders with size <= max_size_bytes."""
+    if max_size_bytes is None:
+        return list(results)
+    return [item for item in results if item.size_bytes <= max_size_bytes]
+
+
 def filter_by_min_age(
     results: list[ScanResult],
     min_age: timedelta | None,

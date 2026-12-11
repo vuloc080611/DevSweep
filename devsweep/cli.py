@@ -61,6 +61,7 @@ from devsweep.docker import (
 from devsweep.models import ScanResult
 from devsweep.scanner import (
     expand_scan_roots,
+    filter_by_max_size,
     filter_by_min_age,
     filter_by_min_size,
     filter_out_folder_types,
@@ -172,6 +173,7 @@ def _run_scan(
     folder_types: list[str] | None = None,
     exclude_types: list[str] | None = None,
     min_size: str | None = None,
+    max_size: str | None = None,
     older_than: str | None = None,
     sort_by: str | None = None,
     top: int | None = None,
@@ -222,6 +224,30 @@ def _run_scan(
                 hint="Use a number with an optional unit, for example: --min-size 50MB or --min-size 1GB.",
             )
             raise typer.Exit(code=1) from exc
+
+    max_size_bytes: int | None = None
+    if max_size is not None:
+        try:
+            max_size_bytes = parse_size(max_size)
+        except ValueError as exc:
+            show_error(
+                str(exc),
+                console=console,
+                hint="Use a number with an optional unit, for example: --max-size 500MB or --max-size 1GB.",
+            )
+            raise typer.Exit(code=1) from exc
+
+    if (
+        min_size_bytes is not None
+        and max_size_bytes is not None
+        and min_size_bytes > max_size_bytes
+    ):
+        show_error(
+            "--min-size cannot be greater than --max-size.",
+            console=console,
+            hint="Provide a range where the minimum is smaller than the maximum, e.g. --min-size 50MB --max-size 500MB.",
+        )
+        raise typer.Exit(code=1)
 
     min_age: timedelta | None = None
     if eff_older_than is not None:
@@ -313,6 +339,7 @@ def _run_scan(
 
     results = filter_out_folder_types(results, parsed_exclude_types)
     results = filter_by_min_size(results, min_size_bytes)
+    results = filter_by_max_size(results, max_size_bytes)
     results = filter_by_min_age(results, min_age)
     results = sort_scan_results(results, sort_by=eff_sort)
     if top is not None and top > 0:
@@ -409,6 +436,10 @@ def scan(
         str | None,
         typer.Option("--min-size", help="Only include folders at least this large (e.g. 50MB, 1GB)."),
     ] = None,
+    max_size: Annotated[
+        str | None,
+        typer.Option("--max-size", help="Only include folders no larger than this size (e.g. 500MB)."),
+    ] = None,
     older_than: Annotated[
         str | None,
         typer.Option(
@@ -492,6 +523,7 @@ def scan(
         folder_types=folder_types,
         exclude_types=exclude_types,
         min_size=min_size,
+        max_size=max_size,
         older_than=older_than,
         sort_by=sort_by,
         top=top,
@@ -559,6 +591,10 @@ def clean(
     min_size: Annotated[
         str | None,
         typer.Option("--min-size", help="Only include folders at least this large (e.g. 50MB)."),
+    ] = None,
+    max_size: Annotated[
+        str | None,
+        typer.Option("--max-size", help="Only include folders no larger than this size (e.g. 500MB)."),
     ] = None,
     older_than: Annotated[
         str | None,
@@ -630,6 +666,7 @@ def clean(
         folder_types=folder_types,
         exclude_types=exclude_types,
         min_size=min_size,
+        max_size=max_size,
         older_than=older_than,
         sort_by=sort_by,
         top=top,

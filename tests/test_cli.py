@@ -459,3 +459,74 @@ def test_cli_clean_with_min_size_filter(tmp_path: Path) -> None:
     assert bad_res.exit_code == 1
     assert "Invalid size" in bad_res.stdout
     assert small.exists()
+
+
+def test_cli_scan_with_max_size_filter(tmp_path: Path) -> None:
+    """Verify `--max-size` keeps only folders at most that large and rejects bad values."""
+    small = tmp_path / "a" / "node_modules"
+    big = tmp_path / "b" / "node_modules"
+    for p in (small, big):
+        p.mkdir(parents=True)
+    (small / "tiny.js").write_bytes(b"a" * 100)
+    (big / "large.js").write_bytes(b"b" * 2_000_000)
+
+    all_res = runner.invoke(app, ["scan", str(tmp_path), "--json"])
+    assert all_res.exit_code == 0
+    assert json.loads(all_res.stdout)["count"] == 2
+
+    filtered_res = runner.invoke(app, ["scan", str(tmp_path), "--max-size", "1MB", "--json"])
+    assert filtered_res.exit_code == 0
+    payload = json.loads(filtered_res.stdout)
+    assert payload["count"] == 1
+    assert payload["items"][0]["path"].endswith("node_modules")
+    assert payload["items"][0]["size_bytes"] == 100
+
+    too_small_res = runner.invoke(app, ["scan", str(tmp_path), "--max-size", "50B", "--json"])
+    assert too_small_res.exit_code == 0
+    assert json.loads(too_small_res.stdout)["count"] == 0
+
+    bad_res = runner.invoke(app, ["scan", str(tmp_path), "--max-size", "abc"])
+    assert bad_res.exit_code == 1
+    assert "Invalid size" in bad_res.stdout
+    assert "Hint:" in bad_res.stdout
+
+
+def test_cli_scan_min_size_greater_than_max_size_errors(tmp_path: Path) -> None:
+    """Verify a minimum larger than the maximum is rejected with a hint."""
+    node_modules = tmp_path / "node_modules"
+    node_modules.mkdir()
+    (node_modules / "pkg.js").write_bytes(b"a" * 100)
+
+    result = runner.invoke(
+        app,
+        ["scan", str(tmp_path), "--min-size", "500MB", "--max-size", "10MB"],
+    )
+    assert result.exit_code == 1
+    output = _plain(result.stdout)
+    assert "--min-size" in output
+    assert "--max-size" in output
+
+
+def test_cli_clean_with_max_size_filter(tmp_path: Path) -> None:
+    """Verify `clean --max-size` deletes only folders at most that large."""
+    small = tmp_path / "a" / "node_modules"
+    big = tmp_path / "b" / "node_modules"
+    for p in (small, big):
+        p.mkdir(parents=True)
+    (small / "tiny.js").write_bytes(b"a" * 100)
+    (big / "large.js").write_bytes(b"b" * 2_000_000)
+
+    dry_res = runner.invoke(app, ["clean", str(tmp_path), "--max-size", "1MB", "--dry-run"])
+    assert dry_res.exit_code == 0
+    assert small.exists()
+    assert big.exists()
+
+    clean_res = runner.invoke(app, ["clean", str(tmp_path), "--max-size", "1MB", "--yes"])
+    assert clean_res.exit_code == 0
+    assert not small.exists()
+    assert big.exists()
+
+    bad_res = runner.invoke(app, ["clean", str(tmp_path), "--max-size", "abc", "--yes"])
+    assert bad_res.exit_code == 1
+    assert "Invalid size" in bad_res.stdout
+    assert big.exists()

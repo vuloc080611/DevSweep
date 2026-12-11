@@ -103,7 +103,7 @@ devsweep --help
 | **Ironclad Safety Guardrails** | **Git-Tracked Guard** (never deletes `build/` or `dist/` folders containing git-tracked source files), **Recycle Bin (`--trash`)**, OS root/system-tree protection, real symlink & Windows NTFS junction protection (Python 3.10–3.14), Windows `\\?\` long-path & read-only file handling, and hardlink size deduplication (`pnpm`/`uv`) |
 | **Global & AI/ML Caches** | `devsweep global scan/clean` for HuggingFace Hub, PyTorch, Whisper, Ollama (safe tool-managed listing — never corrupts blobs), Playwright, Puppeteer, Cypress, `pip`, `uv`, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, `cargo`, `go`, `gradle`, `nuget`, Android, and macOS Xcode `DerivedData` |
 | **Safe Docker Cleanup** | `devsweep docker scan/clean` protects **named volumes** (e.g. Postgres/MySQL DB volumes) by default, supports `--type image|container|volume|build_cache`, removes containers before images/volumes, and never force-removes active resources |
-| **Smart Filtering, Config & Stats** | `--older-than 30d`, `--min-size 50MB` (supports `50M`, `512MiB`), `--type`, `--sort size|age|path`, `--top N`, `--json`, `.devsweepignore`, `devsweep.toml`, and `devsweep stats` lifetime savings tracker |
+| **Smart Filtering, Config & Stats** | `--older-than 30d`, `--min-size 50MB` / `--max-size 500MB` (support `50M`, `512MiB`), `--type`, `--sort size|age|path`, `--top N`, `--json`, `.devsweepignore`, `devsweep.toml`, and `devsweep stats` lifetime savings tracker |
 
 ---
 
@@ -130,6 +130,9 @@ devsweep scan ~/projects --older-than 30d --sort age
 
 # Show top 10 largest artifacts at least 50MB
 devsweep scan ~/projects --min-size 50MB --top 10
+
+# Show artifacts between 50MB and 500MB
+devsweep scan ~/projects --min-size 50MB --max-size 500MB
 
 # Move stale artifacts to OS Recycle Bin / Trash interactively (recoverable!)
 devsweep clean ~/projects --older-than 30d --trash --interactive

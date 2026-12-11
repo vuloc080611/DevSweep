@@ -12,6 +12,7 @@ from devsweep.scanner import (
     calculate_dir_size,
     calculate_total_size,
     classify_folder,
+    filter_by_max_size,
     filter_by_min_size,
     get_smart_home_roots,
     is_cleanable_folder,
@@ -487,3 +488,28 @@ def test_filter_by_min_size_above_all_returns_empty() -> None:
     """Verify a minimum larger than every result returns an empty list."""
     results = [_make_result("small", 100), _make_result("large", 9000)]
     assert filter_by_min_size(results, 10_000) == []
+
+
+def test_filter_by_max_size_keeps_results_at_or_below_threshold() -> None:
+    """Verify filter_by_max_size keeps items whose size is at most the maximum."""
+    results = [
+        _make_result("small", 100),
+        _make_result("medium", 5000),
+        _make_result("large", 9000),
+    ]
+    kept = filter_by_max_size(results, 5000)
+    assert [item.path.name for item in kept] == ["small", "medium"]
+
+
+def test_filter_by_max_size_none_keeps_everything() -> None:
+    """Verify a missing maximum returns every result without changing the input."""
+    results = [_make_result("small", 100), _make_result("large", 9000)]
+    kept = filter_by_max_size(results, None)
+    assert kept == results
+    assert kept is not results
+
+
+def test_filter_by_max_size_below_all_returns_empty() -> None:
+    """Verify a maximum smaller than every result returns an empty list."""
+    results = [_make_result("small", 100), _make_result("large", 9000)]
+    assert filter_by_max_size(results, 50) == []
