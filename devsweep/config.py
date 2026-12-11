@@ -90,6 +90,35 @@ def _parse_toml_dict(data: dict[str, Any], source: Path) -> DevSweepConfig:
     return cfg
 
 
+DEFAULT_CONFIG_TEMPLATE = """# DevSweep configuration file (devsweep.toml)
+# CLI flags always override values set here.
+
+[clean]
+trash = true
+
+[scan]
+older_than = "30d"
+min_size = "10MB"
+sort = "size"
+strict_markers = false
+include_tracked = false
+exclude = ["vendor", "*archive*"]
+
+[docker]
+include_named_volumes = false
+"""
+
+
+def write_default_config(target: Path, *, force: bool = False) -> Path:
+    """Write a starter `devsweep.toml` template to `target`."""
+    resolved = target.expanduser()
+    if resolved.exists() and not force:
+        raise FileExistsError(f"Config file already exists: {resolved}")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    resolved.write_text(DEFAULT_CONFIG_TEMPLATE, encoding="utf-8")
+    return resolved
+
+
 def load_config(cwd: Path | None = None) -> DevSweepConfig:
     """Load `devsweep.toml` from cwd if present, else fallback to user config, else defaults."""
     active_cwd = (cwd or Path.cwd()).expanduser().resolve()

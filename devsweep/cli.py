@@ -14,7 +14,7 @@ from rich.text import Text
 from devsweep import __version__
 from devsweep.caches import clean_global_caches, parse_cache_categories, scan_global_caches
 from devsweep.cleaner import delete_folders
-from devsweep.config import load_config
+from devsweep.config import get_user_config_path, load_config, write_default_config
 from devsweep.display import (
     build_docker_summary_panel,
     build_summary_panel,
@@ -114,8 +114,33 @@ global_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
+config_app = typer.Typer(
+    name="config",
+    help="Inspect or generate a `devsweep.toml` configuration file.",
+    epilog="Examples:\n\n  devsweep config show\n\n  devsweep config init\n\n  devsweep config init --global",
+    no_args_is_help=True,
+)
 app.add_typer(docker_app, name="docker")
 app.add_typer(global_app, name="global")
+app.add_typer(config_app, name="config")
+
+
+def _emit_json_payload(payload: str, output: Path | None, console: Console) -> None:
+    """Write JSON payload to `--output` file if given, otherwise echo to stdout."""
+    if output is not None:
+        target = output.expanduser()
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(payload + "\n", encoding="utf-8")
+        except OSError as exc:
+            show_error(
+                f"Failed to write JSON report to {output}: {exc}",
+                console=console,
+                hint="Verify the destination directory is writable.",
+            )
+            raise typer.Exit(code=1) from exc
+        return
+    typer.echo(payload)
 
 
 def _print_version(console: Console) -> None:
@@ -740,6 +765,10 @@ def docker_scan(
         bool,
         typer.Option("--json", help="Output unused Docker resources as machine-readable JSON."),
     ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write `--json` output to a file path."),
+    ] = None,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -747,6 +776,13 @@ def docker_scan(
 ) -> None:
     """List unused Docker dangling images, stopped containers, anonymous volumes, and build cache."""
     active_console = _resolve_console(ctx, no_color=no_color)
+    if output is not None and not json_output:
+        show_error(
+            "--output requires --json.",
+            console=active_console,
+            hint="Pass --json alongside --output, e.g. devsweep docker scan --json --output docker.json.",
+        )
+        raise typer.Exit(code=1)
     cfg = load_config()
     eff_include_named = (
         include_named_volumes if include_named_volumes is not None else cfg.include_named_volumes
@@ -777,8 +813,10 @@ def docker_scan(
                 include_named_volumes=eff_include_named,
                 resource_types=parsed_types,
             )
-        typer.echo(
-            format_docker_results_json(resources, protected_named_volumes=protected_named)
+        _emit_json_payload(
+            format_docker_results_json(resources, protected_named_volumes=protected_named),
+            output,
+            active_console,
         )
         return
 
@@ -933,6 +971,10 @@ def global_scan(
         bool,
         typer.Option("--json", help="Output discovered global caches as JSON."),
     ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write `--json` output to a file path."),
+    ] = None,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -940,6 +982,13 @@ def global_scan(
 ) -> None:
     """Scan global package manager, browser, IDE, and AI/ML model caches."""
     active_console = _resolve_console(ctx, no_color=no_color)
+    if output is not None and not json_output:
+        show_error(
+            "--output requires --json.",
+            console=active_console,
+            hint="Pass --json alongside --output, e.g. devsweep global scan --json --output caches.json.",
+        )
+        raise typer.Exit(code=1)
     try:
         parsed_cats = parse_cache_categories(category)
     except ValueError as exc:
@@ -952,7 +1001,7 @@ def global_scan(
 
     if json_output:
         items = scan_global_caches(categories=parsed_cats)
-        typer.echo(format_global_caches_json(items))
+        _emit_json_payload(format_global_caches_json(items), output, active_console)
         return
 
     with scanning_spinner(active_console, message="Scanning global developer & AI caches..."):
@@ -1068,6 +1117,10 @@ def audit(
         bool,
         typer.Option("--json", help="Emit audit summary as machine-readable JSON."),
     ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write `--json` audit report to a file path."),
+    ] = None,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
@@ -1075,6 +1128,13 @@ def audit(
 ) -> None:
     """Run a unified X-Ray audit across project artifacts, global/AI caches, and Docker."""
     active_console = _resolve_console(ctx, no_color=no_color)
+    if output is not None and not json_output:
+        show_error(
+            "--output requires --json.",
+            console=active_console,
+            hint="Pass --json alongside --output, e.g. devsweep audit ~ --json --output audit.json.",
+        )
+        raise typer.Exit(code=1)
     expanded_roots, _, project_items, _, _ = _run_scan(
         paths=paths,
         max_depth=max_depth,
@@ -1106,7 +1166,7 @@ def audit(
         pass
 
     if json_output:
-        typer.echo(
+        _emit_json_payload(
             format_audit_json(
                 project_items=project_items,
                 global_items=global_items,
@@ -1114,7 +1174,9 @@ def audit(
                 docker_available=docker_ok,
                 disk_free_bytes=disk_free,
                 disk_total_bytes=disk_total,
-            )
+            ),
+            output,
+            active_console,
         )
         return
 
@@ -1288,6 +1350,68 @@ def stats(
         typer.echo(format_stats_json(summary))
         return
     show_stats_panel(summary, console=active_console)
+
+
+@config_app.command("show")
+def config_show(
+    ctx: typer.Context,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Display the currently active DevSweep configuration and its source path."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    cfg = load_config()
+    source = str(cfg.source_path) if cfg.source_path is not None else "built-in defaults"
+    lines = [
+        f"Source:                {source}",
+        f"trash:                 {cfg.trash}",
+        f"older_than:            {cfg.older_than or '-'}",
+        f"min_size:              {cfg.min_size or '-'}",
+        f"sort:                  {cfg.sort}",
+        f"max_depth:             {cfg.max_depth if cfg.max_depth is not None else '-'}",
+        f"strict_markers:        {cfg.strict_markers}",
+        f"include_tracked:       {cfg.include_tracked}",
+        f"include_named_volumes: {cfg.include_named_volumes}",
+        f"exclude:               {', '.join(cfg.exclude) if cfg.exclude else '-'}",
+    ]
+    active_console.print("\n".join(lines))
+
+
+@config_app.command("init")
+def config_init(
+    ctx: typer.Context,
+    global_config: Annotated[
+        bool,
+        typer.Option("--global", "-g", help="Write user-level config instead of ./devsweep.toml."),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", "-f", help="Overwrite an existing config file."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Generate a starter `devsweep.toml` configuration file."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    target = get_user_config_path() if global_config else (Path.cwd() / "devsweep.toml")
+    try:
+        written = write_default_config(target, force=force)
+    except FileExistsError as exc:
+        show_error(
+            str(exc),
+            console=active_console,
+            hint="Pass --force to overwrite the existing configuration file.",
+        )
+        raise typer.Exit(code=1) from exc
+    except OSError as exc:
+        show_error(f"Unable to write config file: {exc}", console=active_console)
+        raise typer.Exit(code=1) from exc
+
+    active_console.print(Text(f"Created DevSweep config at {written}", style="bold green"))
 
 
 if __name__ == "__main__":
