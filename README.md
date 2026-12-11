@@ -139,6 +139,9 @@ devsweep scan ~/projects --strict-markers
 
 # Filter by specific artifact categories
 devsweep clean ./workspace --type node_modules --type pycache --trash --yes
+
+# Keep the machine-readable report instead of printing it
+devsweep scan ./projects --json --output reports/scan.json
 ```
 
 ### 3. Scan & Clean Global Developer & AI/ML Caches
