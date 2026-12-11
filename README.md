@@ -92,6 +92,21 @@ devsweep --version
 devsweep --help
 ```
 
+### Shell Completion
+
+DevSweep is built on Typer, so `devsweep` and every subcommand complete in your shell.
+
+```bash
+devsweep --install-completion   # install completion for the shell it detects
+devsweep --show-completion      # print the script instead, to source it yourself
+```
+
+`--install-completion` detects your shell from the environment, writes the completion script into that shell's completion directory and prints the path it used, so completion takes effect in a new terminal. If it picks the wrong shell, run `--show-completion` and source the printed script from your own shell profile.
+
+### Other Install Channels
+
+Scoop and Homebrew packaging are not published yet. [`packaging/README.md`](packaging/README.md) has a starter Scoop manifest, a Homebrew formula skeleton, and the steps to fill them in for a release.
+
 ---
 
 ## Key Features
