@@ -154,6 +154,9 @@ class TuiState:
         if key in {"ENTER", "d"}:
             self.confirmed = True
             return False
+        if key == "ESC" and self.filter_query:
+            self.filter_query = ""
+            return True
         if key in {"q", "ESC", "CTRL_C"}:
             self.cancelled = True
             return False
@@ -471,6 +474,9 @@ class UniversalTuiState:
         if key in {"ENTER", "d"}:
             self.confirmed = True
             return False
+        if key == "ESC" and self.filter_query:
+            self.filter_query = ""
+            return True
         if key in {"q", "ESC", "CTRL_C"}:
             self.cancelled = True
             return False

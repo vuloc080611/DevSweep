@@ -238,6 +238,8 @@ _FOLDER_TYPE_ALIASES: dict[str, FolderType] = {
     "zig": FolderType.ZIG_CACHE,
     "elixir": FolderType.ELIXIR_BUILD,
     "haskell": FolderType.HASKELL_STACK,
+    "stack": FolderType.HASKELL_STACK,
+    "cabal": FolderType.HASKELL_DIST,
     "cmake": FolderType.CMAKE_BUILD,
     "pods": FolderType.PODS,
     "godot": FolderType.GODOT,

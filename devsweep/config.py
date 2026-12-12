@@ -224,6 +224,9 @@ def _parse_and_validate_dict(
                 if not isinstance(entry, dict):
                     errors.append(f"custom_rules[{idx}] must be a table.")
                     continue
+                for rk in entry:
+                    if rk not in {"name", "dirs", "markers"}:
+                        errors.append(f"Unknown key 'custom_rules[{idx}].{rk}'.")
                 r_name = entry.get("name")
                 r_dirs = entry.get("dirs")
                 r_markers = entry.get("markers", [])
