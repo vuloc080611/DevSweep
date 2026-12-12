@@ -1,13 +1,15 @@
-"""Data models for scan results, deletion summaries, caches, stats, and Docker metadata."""
+"""Data models for scan results, deletion summaries, caches, AI models, stats, and Docker."""
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
+SCHEMA_VERSION = "1.0"
+
 
 class FolderType(str, Enum):
-    """Classification of discovered directories."""
+    """Classification of discovered developer build and cache directories."""
 
     DIRECTORY = "directory"
     NODE_MODULES = "node_modules"
@@ -24,6 +26,11 @@ class FolderType(str, Enum):
     VITE = ".vite"
     ANGULAR = ".angular"
     EXPO = ".expo"
+    NX = ".nx"
+    DOCUSAURUS = ".docusaurus"
+    STORYBOOK = "storybook-static"
+    PLAYWRIGHT_REPORT = "playwright-report"
+    TEST_RESULTS = "test-results"
     COVERAGE = "coverage"
     PYTEST_CACHE = ".pytest_cache"
     GRADLE = ".gradle"
@@ -38,7 +45,29 @@ class FolderType(str, Enum):
     TERRAFORM = ".terraform"
     DOTNET_BIN = "bin"
     DOTNET_OBJ = "obj"
+    ZIG_CACHE = ".zig-cache"
+    ZIG_OUT = "zig-out"
+    ELIXIR_BUILD = "_build"
+    ELIXIR_DEPS = "deps"
+    HASKELL_STACK = ".stack-work"
+    HASKELL_DIST = "dist-newstyle"
+    CMAKE_BUILD = "cmake-build"
+    PODS = "Pods"
+    GODOT = ".godot"
+    CDK_OUT = "cdk.out"
+    AWS_SAM = ".aws-sam"
+    SERVERLESS = ".serverless"
+    CUSTOM = "custom"
     OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class CustomRule:
+    """User-defined cleanable directory rule declared via `[[custom_rules]]` in `devsweep.toml`."""
+
+    name: str
+    dirs: tuple[str, ...]
+    markers: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -66,6 +95,8 @@ class ScanSummary:
     items: list[ScanResult] = field(default_factory=list)
     skipped_errors: list[tuple[Path, str]] = field(default_factory=list)
     skipped_tracked: list[Path] = field(default_factory=list)
+    skipped_active_venvs: list[Path] = field(default_factory=list)
+    skipped_dirty: list[Path] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -208,6 +239,27 @@ class GlobalCleanResult:
     def has_errors(self) -> bool:
         """Return True if any global cache cleanup operations failed."""
         return bool(self.failed)
+
+
+@dataclass(slots=True)
+class OllamaModel:
+    """Represents a single local Ollama model reported by `ollama list`."""
+
+    name: str
+    model_id: str
+    size_bytes: int
+    modified: str = ""
+
+
+@dataclass(slots=True)
+class HuggingFaceRepoItem:
+    """Represents a single cached HuggingFace Hub model or dataset repository."""
+
+    repo_id: str
+    repo_type: str
+    path: Path
+    size_bytes: int
+    modified_time: datetime
 
 
 @dataclass(slots=True)
