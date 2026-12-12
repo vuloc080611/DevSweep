@@ -8,8 +8,8 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from send2trash import send2trash
 
-from devsweep.models import DeleteResult
-from devsweep.scanner import calculate_dir_size, is_cleanable_folder
+from devsweep.models import CustomRule, DeleteResult
+from devsweep.scanner import calculate_dir_size, is_active_virtualenv, is_cleanable_folder
 from devsweep.utils import is_path_junction, safe_rmtree, to_extended_path
 
 _POSIX_ANCESTOR_PROTECTED: tuple[str, ...] = (
@@ -161,6 +161,9 @@ def validate_deletion_target(
     path: Path,
     allowed_roots: Sequence[Path] | None = None,
     require_cleanable: bool = True,
+    *,
+    allow_active_venv: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
 ) -> tuple[bool, str | None]:
     """Validate that path is safe to delete and within allowed cleanup boundaries."""
     try:
@@ -177,6 +180,9 @@ def validate_deletion_target(
     if is_protected_path(resolved):
         return False, f"Protected path cannot be deleted: {resolved}"
 
+    if not allow_active_venv and is_active_virtualenv(resolved):
+        return False, f"Refusing to delete active Python virtualenv: {resolved}"
+
     norm_target = _normalize_path(resolved)
     if allowed_roots is not None:
         normalized_roots = [_normalize_path(root) for root in allowed_roots]
@@ -192,7 +198,7 @@ def validate_deletion_target(
     if not resolved.is_dir():
         return False, f"Path is not a directory: {resolved}"
 
-    if require_cleanable and not is_cleanable_folder(resolved):
+    if require_cleanable and not is_cleanable_folder(resolved, custom_rules=custom_rules):
         return False, f"Path is not a recognized cleanable folder: {resolved}"
 
     return True, None
@@ -215,6 +221,8 @@ def delete_folders(
     require_cleanable: bool = True,
     dry_run: bool = False,
     use_trash: bool = False,
+    allow_active_venv: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
     on_progress: Callable[[Path, int, int], None] | None = None,
 ) -> DeleteResult:
     """Safely delete or move validated directories to Trash and return DeleteResult."""
@@ -232,6 +240,8 @@ def delete_folders(
             raw_path,
             allowed_roots=allowed_roots,
             require_cleanable=require_cleanable,
+            allow_active_venv=allow_active_venv,
+            custom_rules=custom_rules,
         )
         if not is_valid:
             result.skipped.append((raw_path, reason or "Validation failed"))

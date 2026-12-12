@@ -1,8 +1,9 @@
-"""Directory scanning, project-marker heuristics, Git-tracked guard, and parallel sizing."""
+"""Directory scanning, 42+ stack heuristics, custom rules, Git & active-venv guards."""
 
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from devsweep.ignore import (
     IgnoreMatcher,
     build_ignore_matcher,
 )
-from devsweep.models import FolderType, ScanResult, ScanSummary
+from devsweep.models import CustomRule, FolderType, ScanResult, ScanSummary
 from devsweep.utils import is_entry_link, is_path_junction, resolve_user_path, to_extended_path
 
 DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(DEFAULT_IGNORE_PATTERNS)
@@ -64,6 +65,11 @@ _CLEANABLE_FOLDER_MAP: dict[str, FolderType] = {
     ".vite": FolderType.VITE,
     ".angular": FolderType.ANGULAR,
     ".expo": FolderType.EXPO,
+    ".nx": FolderType.NX,
+    ".docusaurus": FolderType.DOCUSAURUS,
+    "storybook-static": FolderType.STORYBOOK,
+    "playwright-report": FolderType.PLAYWRIGHT_REPORT,
+    "test-results": FolderType.TEST_RESULTS,
     "coverage": FolderType.COVERAGE,
     ".pytest_cache": FolderType.PYTEST_CACHE,
     ".gradle": FolderType.GRADLE,
@@ -76,6 +82,12 @@ _CLEANABLE_FOLDER_MAP: dict[str, FolderType] = {
     ".hypothesis": FolderType.HYPOTHESIS,
     ".dart_tool": FolderType.DART_TOOL,
     ".terraform": FolderType.TERRAFORM,
+    ".zig-cache": FolderType.ZIG_CACHE,
+    ".stack-work": FolderType.HASKELL_STACK,
+    "dist-newstyle": FolderType.HASKELL_DIST,
+    "cdk.out": FolderType.CDK_OUT,
+    ".aws-sam": FolderType.AWS_SAM,
+    ".serverless": FolderType.SERVERLESS,
 }
 
 # Ambiguous names that ALWAYS require sibling project markers before being classified.
@@ -83,6 +95,14 @@ _ALWAYS_MARKER_REQUIRED: dict[str, tuple[FolderType, tuple[str, ...]]] = {
     "bin": (FolderType.DOTNET_BIN, ("*.csproj", "*.fsproj", "*.vbproj")),
     "obj": (FolderType.DOTNET_OBJ, ("*.csproj", "*.fsproj", "*.vbproj")),
     "out": (FolderType.OUT, ("next.config.*", "package.json", "tsconfig.json")),
+    "zig-out": (FolderType.ZIG_OUT, ("build.zig",)),
+    "_build": (FolderType.ELIXIR_BUILD, ("mix.exs",)),
+    "deps": (FolderType.ELIXIR_DEPS, ("mix.exs",)),
+    "cmake-build-debug": (FolderType.CMAKE_BUILD, ("CMakeLists.txt",)),
+    "cmake-build-release": (FolderType.CMAKE_BUILD, ("CMakeLists.txt",)),
+    "cmake-build-relwithdebinfo": (FolderType.CMAKE_BUILD, ("CMakeLists.txt",)),
+    "Pods": (FolderType.PODS, ("Podfile",)),
+    ".godot": (FolderType.GODOT, ("project.godot",)),
 }
 
 # Optional marker rules used to compute `marker_verified` and enforce `--strict-markers`.
@@ -111,6 +131,11 @@ _PROJECT_MARKERS_BY_NAME: dict[str, tuple[str, ...]] = {
     "bin": ("*.csproj", "*.fsproj", "*.vbproj"),
     "obj": ("*.csproj", "*.fsproj", "*.vbproj"),
     "out": ("next.config.*", "package.json", "tsconfig.json"),
+    "zig-out": ("build.zig",),
+    "_build": ("mix.exs",),
+    "deps": ("mix.exs",),
+    "Pods": ("Podfile",),
+    ".godot": ("project.godot",),
 }
 
 # Generic directory names checked against Git tracked files so source folders are never deleted.
@@ -122,6 +147,10 @@ _GIT_GUARD_SENSITIVE_NAMES: frozenset[str] = frozenset({
     "coverage",
     "bin",
     "obj",
+    "deps",
+    "_build",
+    "Pods",
+    "cdk.out",
 })
 
 SUPPORTED_FOLDER_TYPES: tuple[FolderType, ...] = (
@@ -139,6 +168,11 @@ SUPPORTED_FOLDER_TYPES: tuple[FolderType, ...] = (
     FolderType.VITE,
     FolderType.ANGULAR,
     FolderType.EXPO,
+    FolderType.NX,
+    FolderType.DOCUSAURUS,
+    FolderType.STORYBOOK,
+    FolderType.PLAYWRIGHT_REPORT,
+    FolderType.TEST_RESULTS,
     FolderType.COVERAGE,
     FolderType.PYTEST_CACHE,
     FolderType.GRADLE,
@@ -153,6 +187,19 @@ SUPPORTED_FOLDER_TYPES: tuple[FolderType, ...] = (
     FolderType.TERRAFORM,
     FolderType.DOTNET_BIN,
     FolderType.DOTNET_OBJ,
+    FolderType.ZIG_CACHE,
+    FolderType.ZIG_OUT,
+    FolderType.ELIXIR_BUILD,
+    FolderType.ELIXIR_DEPS,
+    FolderType.HASKELL_STACK,
+    FolderType.HASKELL_DIST,
+    FolderType.CMAKE_BUILD,
+    FolderType.PODS,
+    FolderType.GODOT,
+    FolderType.CDK_OUT,
+    FolderType.AWS_SAM,
+    FolderType.SERVERLESS,
+    FolderType.CUSTOM,
 )
 
 _FOLDER_TYPE_ALIASES: dict[str, FolderType] = {
@@ -169,6 +216,10 @@ _FOLDER_TYPE_ALIASES: dict[str, FolderType] = {
     "vite": FolderType.VITE,
     "angular": FolderType.ANGULAR,
     "expo": FolderType.EXPO,
+    "nx": FolderType.NX,
+    "docusaurus": FolderType.DOCUSAURUS,
+    "storybook": FolderType.STORYBOOK,
+    "playwright": FolderType.PLAYWRIGHT_REPORT,
     "pytest_cache": FolderType.PYTEST_CACHE,
     "gradle": FolderType.GRADLE,
     "turbo": FolderType.TURBO,
@@ -184,6 +235,16 @@ _FOLDER_TYPE_ALIASES: dict[str, FolderType] = {
     "terraform": FolderType.TERRAFORM,
     "dotnet_bin": FolderType.DOTNET_BIN,
     "dotnet_obj": FolderType.DOTNET_OBJ,
+    "zig": FolderType.ZIG_CACHE,
+    "elixir": FolderType.ELIXIR_BUILD,
+    "haskell": FolderType.HASKELL_STACK,
+    "cmake": FolderType.CMAKE_BUILD,
+    "pods": FolderType.PODS,
+    "godot": FolderType.GODOT,
+    "cdk": FolderType.CDK_OUT,
+    "sam": FolderType.AWS_SAM,
+    "serverless": FolderType.SERVERLESS,
+    "custom": FolderType.CUSTOM,
 }
 
 
@@ -214,6 +275,53 @@ def parse_folder_types(raw_types: Sequence[str] | None) -> set[FolderType] | Non
         )
 
     return parsed or None
+
+
+def get_active_venv_paths() -> list[Path]:
+    """Return resolved paths of currently active Python virtualenvs / Conda envs."""
+    candidates: list[Path] = []
+    for env_key in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+        raw = os.environ.get(env_key)
+        if raw:
+            candidates.append(Path(raw))
+
+    if sys.prefix and sys.base_prefix and os.path.normcase(sys.prefix) != os.path.normcase(
+        sys.base_prefix
+    ):
+        candidates.append(Path(sys.prefix))
+
+    resolved: list[Path] = []
+    seen: set[str] = set()
+    for cand in candidates:
+        try:
+            real = cand.expanduser().resolve()
+            norm = os.path.normcase(str(real))
+            if norm not in seen:
+                seen.add(norm)
+                resolved.append(real)
+        except OSError:
+            continue
+    return resolved
+
+
+def is_active_virtualenv(path: Path, active_venvs: Sequence[Path] | None = None) -> bool:
+    """Return True if `path` matches or contains the currently active Python virtualenv."""
+    venvs = list(active_venvs) if active_venvs is not None else get_active_venv_paths()
+    if not venvs:
+        return False
+    try:
+        norm_target = Path(os.path.normcase(str(path.expanduser().resolve())))
+    except OSError:
+        return False
+
+    for venv in venvs:
+        try:
+            norm_venv = Path(os.path.normcase(str(venv.expanduser().resolve())))
+        except OSError:
+            continue
+        if norm_target == norm_venv or norm_venv.is_relative_to(norm_target):
+            return True
+    return False
 
 
 _VENV_MARKERS: tuple[tuple[str, ...], ...] = (
@@ -258,6 +366,20 @@ def has_sibling_marker(folder_path: Path, patterns: Sequence[str]) -> bool:
     return False
 
 
+def _match_custom_rules(
+    folder_path: Path,
+    custom_rules: Sequence[CustomRule],
+) -> tuple[FolderType | str | None, bool]:
+    """Check whether `folder_path` matches any user-defined `[[custom_rules]]` entry."""
+    name = folder_path.name
+    for rule in custom_rules:
+        if name in rule.dirs:
+            if rule.markers and not has_sibling_marker(folder_path, rule.markers):
+                continue
+            return f"custom:{rule.name}", True
+    return None, False
+
+
 def _find_git_root(path: Path, cache: dict[str, Path | None]) -> Path | None:
     """Locate nearest ancestor directory containing `.git`, memoized per directory."""
     visited: list[str] = []
@@ -286,14 +408,13 @@ def _find_git_root(path: Path, cache: dict[str, Path | None]) -> Path | None:
         current = current.parent
 
 
-def has_git_tracked_files(folder: Path, git_root_cache: dict[str, Path | None] | None = None) -> bool:
+def has_git_tracked_files(
+    folder: Path, git_root_cache: dict[str, Path | None] | None = None
+) -> bool:
     """Return True if `folder` lies inside a Git repository and contains git-tracked files."""
     cache = git_root_cache if git_root_cache is not None else {}
     git_root = _find_git_root(folder, cache)
-    if git_root is None:
-        return False
-
-    if shutil.which("git") is None:
+    if git_root is None or shutil.which("git") is None:
         return False
 
     try:
@@ -313,6 +434,38 @@ def has_git_tracked_files(folder: Path, git_root_cache: dict[str, Path | None] |
         return False
 
     return completed.returncode == 0 and bool(completed.stdout.strip())
+
+
+def is_git_repo_dirty(
+    folder: Path,
+    git_root_cache: dict[str, Path | None] | None = None,
+    dirty_cache: dict[str, bool] | None = None,
+) -> bool:
+    """Return True if `folder` belongs to a Git repository with uncommitted changes."""
+    root_cache = git_root_cache if git_root_cache is not None else {}
+    d_cache = dirty_cache if dirty_cache is not None else {}
+    git_root = _find_git_root(folder, root_cache)
+    if git_root is None or shutil.which("git") is None:
+        return False
+
+    root_key = os.path.normcase(str(git_root))
+    if root_key in d_cache:
+        return d_cache[root_key]
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(git_root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2,
+        )
+        dirty = completed.returncode == 0 and bool(completed.stdout.strip())
+    except (subprocess.TimeoutExpired, OSError):
+        dirty = False
+
+    d_cache[root_key] = dirty
+    return dirty
 
 
 def _get_project_activity_time(folder: Path, fallback_mtime: float) -> datetime:
@@ -343,8 +496,13 @@ def _get_project_activity_time(folder: Path, fallback_mtime: float) -> datetime:
     return datetime.fromtimestamp(latest, tz=timezone.utc)
 
 
-def classify_folder(path: Path, *, strict_markers: bool = False) -> FolderType | None:
-    """Return the FolderType for a cleanable directory, or None if not cleanable."""
+def classify_folder(
+    path: Path,
+    *,
+    strict_markers: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
+) -> FolderType | str | None:
+    """Return the FolderType (or custom rule label) for a cleanable directory, else None."""
     try:
         if not path.is_dir() or path.is_symlink() or is_path_junction(path):
             return None
@@ -365,9 +523,13 @@ def classify_folder(path: Path, *, strict_markers: bool = False) -> FolderType |
             return None
         return _CLEANABLE_FOLDER_MAP[name]
 
-    # Guard against matching plain config folders named `.env` unless it is a virtualenv.
     if name == ".env" and _has_virtualenv_marker(path):
         return FolderType.VENV
+
+    if custom_rules:
+        custom_hit, _ = _match_custom_rules(path, custom_rules)
+        if custom_hit is not None:
+            return custom_hit
 
     return None
 
@@ -376,33 +538,44 @@ def _classify_dir_entry(
     entry: os.DirEntry[str],
     *,
     strict_markers: bool = False,
-) -> tuple[FolderType | None, bool]:
+    custom_rules: Sequence[CustomRule] = (),
+) -> tuple[FolderType | str | None, bool]:
     """Fast-path classification returning (folder_type, marker_verified)."""
     name = entry.name
+    entry_path = Path(entry.path)
+
     if name in _ALWAYS_MARKER_REQUIRED:
         folder_type, markers = _ALWAYS_MARKER_REQUIRED[name]
-        if has_sibling_marker(Path(entry.path), markers):
+        if has_sibling_marker(entry_path, markers):
             return folder_type, True
         return None, False
 
     folder_type_opt = _CLEANABLE_FOLDER_MAP.get(name)
     if folder_type_opt is not None:
         if name in _PROJECT_MARKERS_BY_NAME:
-            verified = has_sibling_marker(Path(entry.path), _PROJECT_MARKERS_BY_NAME[name])
+            verified = has_sibling_marker(entry_path, _PROJECT_MARKERS_BY_NAME[name])
             if strict_markers and not verified:
                 return None, False
             return folder_type_opt, verified
         return folder_type_opt, True
 
-    if name == ".env" and _has_virtualenv_marker(Path(entry.path)):
+    if name == ".env" and _has_virtualenv_marker(entry_path):
         return FolderType.VENV, True
+
+    if custom_rules:
+        return _match_custom_rules(entry_path, custom_rules)
 
     return None, False
 
 
-def is_cleanable_folder(path: Path, *, strict_markers: bool = False) -> bool:
+def is_cleanable_folder(
+    path: Path,
+    *,
+    strict_markers: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
+) -> bool:
     """Return True if path is a recognized cleanable developer directory."""
-    return classify_folder(path, strict_markers=strict_markers) is not None
+    return classify_folder(path, strict_markers=strict_markers, custom_rules=custom_rules) is not None
 
 
 def _calculate_dir_size_str(
@@ -421,11 +594,8 @@ def _calculate_dir_size_str(
                 try:
                     if entry.is_file(follow_symlinks=False):
                         st = entry.stat(follow_symlinks=False)
-                        # On Windows, DirEntry.stat() uses FindNextFile data where st_ino/st_nlink
-                        # are 0; fall back to os.lstat() to obtain real NTFS inode & link counts.
                         if st.st_ino == 0 and (os.name == "nt"):
                             st = os.lstat(entry.path)
-                        # Deduplicate hardlinks (e.g. pnpm/uv stores) so reclaimed space is accurate.
                         if st.st_nlink > 1 and st.st_ino != 0:
                             inode_key = (st.st_dev, st.st_ino)
                             if inode_key in inodes:
@@ -449,7 +619,18 @@ def calculate_dir_size(path: Path) -> int:
     return 0 if size is None else size
 
 
-_Candidate = tuple[Path, FolderType, float, bool]
+_Candidate = tuple[Path, FolderType | str, float, bool]
+
+
+def _matches_allowed_types(
+    folder_type: FolderType | str,
+    allowed_types: set[FolderType] | None,
+) -> bool:
+    if allowed_types is None:
+        return True
+    if isinstance(folder_type, FolderType):
+        return folder_type in allowed_types
+    return FolderType.CUSTOM in allowed_types
 
 
 def _walk_candidates(
@@ -461,10 +642,17 @@ def _walk_candidates(
     candidates: list[_Candidate],
     skipped_errors: list[tuple[Path, str]] | None = None,
     skipped_tracked: list[Path] | None = None,
+    skipped_active_venvs: list[Path] | None = None,
+    skipped_dirty: list[Path] | None = None,
     allowed_types: set[FolderType] | None = None,
     strict_markers: bool = False,
     skip_git_tracked: bool = True,
+    skip_active_venv: bool = True,
+    skip_dirty: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
+    active_venvs: Sequence[Path] = (),
     git_root_cache: dict[str, Path | None] | None = None,
+    dirty_cache: dict[str, bool] | None = None,
 ) -> None:
     """Walk directories in streaming scandir passes to collect candidate cleanable folders."""
     if max_depth is not None and depth >= max_depth:
@@ -487,10 +675,21 @@ def _walk_candidates(
                         continue
 
                     folder_type, marker_verified = _classify_dir_entry(
-                        entry, strict_markers=strict_markers
+                        entry,
+                        strict_markers=strict_markers,
+                        custom_rules=custom_rules,
                     )
                     if folder_type is not None:
                         entry_path = Path(entry.path)
+                        if (
+                            skip_active_venv
+                            and folder_type == FolderType.VENV
+                            and is_active_virtualenv(entry_path, active_venvs)
+                        ):
+                            if skipped_active_venvs is not None:
+                                skipped_active_venvs.append(entry_path)
+                            continue
+
                         if (
                             skip_git_tracked
                             and name in _GIT_GUARD_SENSITIVE_NAMES
@@ -498,7 +697,6 @@ def _walk_candidates(
                         ):
                             if skipped_tracked is not None:
                                 skipped_tracked.append(entry_path)
-                            # Keep descending in case a git-tracked `build/` contains untracked caches.
                             _walk_candidates(
                                 entry.path,
                                 rel_posix,
@@ -506,19 +704,32 @@ def _walk_candidates(
                                 max_depth,
                                 matcher,
                                 candidates,
-                                skipped_errors,
-                                skipped_tracked,
-                                allowed_types,
-                                strict_markers,
-                                skip_git_tracked,
-                                git_root_cache,
+                                skipped_errors=skipped_errors,
+                                skipped_tracked=skipped_tracked,
+                                skipped_active_venvs=skipped_active_venvs,
+                                skipped_dirty=skipped_dirty,
+                                allowed_types=allowed_types,
+                                strict_markers=strict_markers,
+                                skip_git_tracked=skip_git_tracked,
+                                skip_active_venv=skip_active_venv,
+                                skip_dirty=skip_dirty,
+                                custom_rules=custom_rules,
+                                active_venvs=active_venvs,
+                                git_root_cache=git_root_cache,
+                                dirty_cache=dirty_cache,
                             )
                             continue
 
-                        if allowed_types is None or folder_type in allowed_types:
+                        if skip_dirty and is_git_repo_dirty(
+                            entry_path, git_root_cache, dirty_cache
+                        ):
+                            if skipped_dirty is not None:
+                                skipped_dirty.append(entry_path)
+                            continue
+
+                        if _matches_allowed_types(folder_type, allowed_types):
                             mtime = entry.stat(follow_symlinks=False).st_mtime
                             candidates.append((entry_path, folder_type, mtime, marker_verified))
-                        # Prune traversal inside cleanable folders to prevent double counting.
                         continue
 
                     _walk_candidates(
@@ -528,12 +739,19 @@ def _walk_candidates(
                         max_depth,
                         matcher,
                         candidates,
-                        skipped_errors,
-                        skipped_tracked,
-                        allowed_types,
-                        strict_markers,
-                        skip_git_tracked,
-                        git_root_cache,
+                        skipped_errors=skipped_errors,
+                        skipped_tracked=skipped_tracked,
+                        skipped_active_venvs=skipped_active_venvs,
+                        skipped_dirty=skipped_dirty,
+                        allowed_types=allowed_types,
+                        strict_markers=strict_markers,
+                        skip_git_tracked=skip_git_tracked,
+                        skip_active_venv=skip_active_venv,
+                        skip_dirty=skip_dirty,
+                        custom_rules=custom_rules,
+                        active_venvs=active_venvs,
+                        git_root_cache=git_root_cache,
+                        dirty_cache=dirty_cache,
                     )
                 except (PermissionError, OSError) as exc:
                     if skipped_errors is not None:
@@ -672,7 +890,12 @@ def scan_directory(
     folder_types: set[FolderType] | None = None,
     strict_markers: bool = False,
     skip_git_tracked: bool = True,
+    skip_active_venv: bool = True,
+    skip_dirty: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
     skipped_tracked: list[Path] | None = None,
+    skipped_active_venvs: list[Path] | None = None,
+    skipped_dirty: list[Path] | None = None,
     parallel: bool = True,
 ) -> list[ScanResult]:
     """Scan a single directory recursively for cleanable developer folders."""
@@ -696,6 +919,9 @@ def scan_directory(
     candidates: list[_Candidate] = []
     skipped_errors: list[tuple[Path, str]] = []
     git_root_cache: dict[str, Path | None] = {}
+    dirty_cache: dict[str, bool] = {}
+    active_venvs = get_active_venv_paths() if skip_active_venv else []
+
     _walk_candidates(
         os.fspath(target),
         "",
@@ -705,10 +931,17 @@ def scan_directory(
         candidates,
         skipped_errors=skipped_errors,
         skipped_tracked=skipped_tracked,
+        skipped_active_venvs=skipped_active_venvs,
+        skipped_dirty=skipped_dirty,
         allowed_types=folder_types,
         strict_markers=strict_markers,
         skip_git_tracked=skip_git_tracked,
+        skip_active_venv=skip_active_venv,
+        skip_dirty=skip_dirty,
+        custom_rules=custom_rules,
+        active_venvs=active_venvs,
         git_root_cache=git_root_cache,
+        dirty_cache=dirty_cache,
     )
 
     results = _measure_candidates(candidates, skipped_errors=skipped_errors, parallel=parallel)
@@ -729,7 +962,12 @@ def scan_paths(
     folder_types: set[FolderType] | None = None,
     strict_markers: bool = False,
     skip_git_tracked: bool = True,
+    skip_active_venv: bool = True,
+    skip_dirty: bool = False,
+    custom_rules: Sequence[CustomRule] = (),
     skipped_tracked: list[Path] | None = None,
+    skipped_active_venvs: list[Path] | None = None,
+    skipped_dirty: list[Path] | None = None,
     parallel: bool = True,
 ) -> list[ScanResult]:
     """Scan multiple root paths and deduplicate discovered cleanable folders."""
@@ -786,7 +1024,12 @@ def scan_paths(
             folder_types=folder_types,
             strict_markers=strict_markers,
             skip_git_tracked=skip_git_tracked,
+            skip_active_venv=skip_active_venv,
+            skip_dirty=skip_dirty,
+            custom_rules=custom_rules,
             skipped_tracked=skipped_tracked,
+            skipped_active_venvs=skipped_active_venvs,
+            skipped_dirty=skipped_dirty,
             parallel=parallel,
         ):
             norm_key = os.path.normcase(str(item.path.resolve()))
@@ -831,6 +1074,19 @@ def filter_by_min_age(
     return [item for item in results if item.activity_time <= cutoff]
 
 
+def filter_by_protect_recent(
+    results: list[ScanResult],
+    protect_recent: timedelta | None,
+    *,
+    now: datetime | None = None,
+) -> list[ScanResult]:
+    """Exclude recently touched projects (activity_time > now - protect_recent)."""
+    if protect_recent is None:
+        return list(results)
+    cutoff = (now or datetime.now(tz=timezone.utc)) - protect_recent
+    return [item for item in results if item.activity_time <= cutoff]
+
+
 def filter_out_folder_types(
     results: list[ScanResult],
     excluded_types: set[FolderType] | None,
@@ -850,6 +1106,8 @@ def summarize_scan(
     results: list[ScanResult],
     skipped_errors: list[tuple[Path, str]] | None = None,
     skipped_tracked: list[Path] | None = None,
+    skipped_active_venvs: list[Path] | None = None,
+    skipped_dirty: list[Path] | None = None,
 ) -> ScanSummary:
     """Build a ScanSummary from scanned results."""
     return ScanSummary(
@@ -857,4 +1115,6 @@ def summarize_scan(
         items=results,
         skipped_errors=skipped_errors if skipped_errors is not None else [],
         skipped_tracked=skipped_tracked if skipped_tracked is not None else [],
+        skipped_active_venvs=skipped_active_venvs if skipped_active_venvs is not None else [],
+        skipped_dirty=skipped_dirty if skipped_dirty is not None else [],
     )
