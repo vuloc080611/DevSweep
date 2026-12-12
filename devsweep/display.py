@@ -15,7 +15,9 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from devsweep.doctor import DoctorCheck
 from devsweep.models import (
+    SCHEMA_VERSION,
     CacheCategory,
     DeleteResult,
     DockerCleanResult,
@@ -24,6 +26,8 @@ from devsweep.models import (
     FolderType,
     GlobalCacheItem,
     GlobalCleanResult,
+    HuggingFaceRepoItem,
+    OllamaModel,
     ScanResult,
 )
 from devsweep.utils import format_age, format_size
@@ -57,6 +61,24 @@ FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.TERRAFORM: "bold magenta",
     FolderType.DOTNET_BIN: "blue",
     FolderType.DOTNET_OBJ: "bright_blue",
+    FolderType.NX: "bold bright_cyan",
+    FolderType.DOCUSAURUS: "green",
+    FolderType.STORYBOOK: "bright_magenta",
+    FolderType.PLAYWRIGHT_REPORT: "bright_green",
+    FolderType.TEST_RESULTS: "yellow",
+    FolderType.ZIG_CACHE: "bold yellow",
+    FolderType.ZIG_OUT: "yellow",
+    FolderType.ELIXIR_BUILD: "magenta",
+    FolderType.ELIXIR_DEPS: "bright_magenta",
+    FolderType.HASKELL_STACK: "blue",
+    FolderType.HASKELL_DIST: "bright_blue",
+    FolderType.CMAKE_BUILD: "cyan",
+    FolderType.PODS: "bright_red",
+    FolderType.GODOT: "bright_blue",
+    FolderType.CDK_OUT: "yellow",
+    FolderType.AWS_SAM: "bright_yellow",
+    FolderType.SERVERLESS: "red",
+    FolderType.CUSTOM: "bold white",
     FolderType.DIRECTORY: "white",
     FolderType.OTHER: "white",
 }
@@ -374,6 +396,37 @@ def show_skipped_tracked_notice(
         "(pass --include-tracked to override)"
     )
     notice = Text.assemble((f"{shield} Git guard: ", "bold green"), (detail, "dim"))
+    active_console.print(notice)
+
+
+def show_skipped_active_venv_notice(
+    venv_paths: Sequence[Path],
+    console: Console | None = None,
+) -> None:
+    """Notify user when the currently active virtualenv was protected from self-deletion."""
+    if not venv_paths:
+        return
+    active_console = console or get_console()
+    shield = get_icon("shield", active_console)
+    detail = (
+        f"protected {len(venv_paths)} active virtualenv(s) currently in use "
+        "(pass --include-active-venv to inspect)"
+    )
+    notice = Text.assemble((f"{shield} Active env guard: ", "bold green"), (detail, "dim"))
+    active_console.print(notice)
+
+
+def show_skipped_dirty_notice(
+    dirty_paths: Sequence[Path],
+    console: Console | None = None,
+) -> None:
+    """Notify user when folders inside dirty Git repos were skipped via `--skip-dirty`."""
+    if not dirty_paths:
+        return
+    active_console = console or get_console()
+    shield = get_icon("shield", active_console)
+    detail = f"skipped {len(dirty_paths)} folder(s) inside Git repositories with uncommitted changes"
+    notice = Text.assemble((f"{shield} Dirty repo guard: ", "bold green"), (detail, "dim"))
     active_console.print(notice)
 
 
@@ -1386,6 +1439,7 @@ def format_scan_results_json(
     ordered = sort_scan_results(results, sort_by=sort_by)
     total_reclaimable = sum(item.size_bytes for item in ordered)
     payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         "targets": [str(target) for target in targets] if targets is not None else [],
         "count": len(ordered),
         "total_reclaimable_bytes": total_reclaimable,
@@ -1415,6 +1469,7 @@ def format_docker_results_json(
     ordered = list(resources)
     total_reclaimable = sum(item.size_bytes for item in ordered)
     payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         "count": len(ordered),
         "total_reclaimable_bytes": total_reclaimable,
         "total_reclaimable_human": format_size(total_reclaimable),
@@ -1440,6 +1495,7 @@ def format_global_caches_json(items: Sequence[GlobalCacheItem]) -> str:
     ordered = list(items)
     total_reclaimable = sum(item.size_bytes for item in ordered)
     payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         "count": len(ordered),
         "total_reclaimable_bytes": total_reclaimable,
         "total_reclaimable_human": format_size(total_reclaimable),
@@ -1477,6 +1533,7 @@ def format_audit_json(
     total_bytes = proj_bytes + global_bytes + docker_bytes
 
     payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         "total_reclaimable_bytes": total_bytes,
         "total_reclaimable_human": format_size(total_bytes),
         "disk_free_bytes": disk_free_bytes,
@@ -1499,8 +1556,440 @@ def format_stats_json(summary: dict[str, object]) -> str:
     total_freed = int(summary.get("total_freed_bytes", 0))  # type: ignore[call-overload]
     biggest = int(summary.get("biggest_sweep_bytes", 0))  # type: ignore[call-overload]
     payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
         **summary,
         "total_freed_human": format_size(total_freed),
         "biggest_sweep_human": format_size(biggest),
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+# ---- Granular Ollama & HuggingFace Hub UI ----
+
+
+def build_ollama_table(
+    models: Sequence[OllamaModel],
+    selected_indices: set[int] | None = None,
+) -> Table:
+    """Build a Rich Table displaying installed local Ollama models."""
+    is_selectable = selected_indices is not None
+    table = Table(
+        title="Select Ollama Models to Remove" if is_selectable else "Installed Ollama Models",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    if is_selectable:
+        table.add_column("#", justify="right", style="dim", no_wrap=True)
+        table.add_column("Selected", justify="center", no_wrap=True)
+    table.add_column("Model", style="bold magenta", overflow="fold")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Modified", style="dim", no_wrap=True)
+    table.add_column("Size", justify="right", style="bold green", no_wrap=True)
+
+    for idx, model in enumerate(models, start=1):
+        row: list[Text | str] = []
+        if is_selectable and selected_indices is not None:
+            row.append(str(idx))
+            row.append(
+                Text("[x]", style="bold green")
+                if idx in selected_indices
+                else Text("[ ]", style="dim")
+            )
+        row.append(Text(model.name))
+        row.append(Text(model.model_id))
+        row.append(Text(model.modified or "-"))
+        row.append(Text(format_size(model.size_bytes), style="bold green"))
+        table.add_row(*row)
+    return table
+
+
+def show_ollama_models(models: Sequence[OllamaModel], console: Console | None = None) -> None:
+    """Render installed Ollama models and total disk usage."""
+    active_console = console or get_console()
+    if not models:
+        active_console.print(
+            Panel(
+                Text("No local Ollama models installed (0 models, 0 B).", style="green"),
+                title="Ollama Models",
+                border_style="green",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+    active_console.print(build_ollama_table(models))
+    total = sum(m.size_bytes for m in models)
+    summary = Text()
+    summary.append("Models found: ", style="bold")
+    summary.append(f"{len(models)}", style="bold cyan")
+    summary.append("   |   ", style="dim")
+    summary.append("Total disk usage: ", style="bold")
+    summary.append(format_size(total), style="bold green")
+    active_console.print(
+        Panel(summary, title="Ollama Summary", border_style="cyan", box=box.ROUNDED, expand=False)
+    )
+
+
+def select_ollama_interactive(
+    models: Sequence[OllamaModel],
+    console: Console | None = None,
+) -> list[OllamaModel]:
+    """Interactively select local Ollama models to remove via `ollama rm`."""
+    active_console = console or get_console()
+    ordered = list(models)
+    if not ordered:
+        return []
+    total = len(ordered)
+    selected_indices: set[int] = set()
+
+    while True:
+        active_console.print(build_ollama_table(ordered, selected_indices=selected_indices))
+        selected_bytes = sum(ordered[idx - 1].size_bytes for idx in selected_indices)
+        active_console.print(
+            Text.assemble(
+                ("Selected: ", "bold"),
+                (f"{len(selected_indices)}/{total}", "bold cyan"),
+                ("   |   ", "dim"),
+                ("Size: ", "bold"),
+                (format_size(selected_bytes), "bold green"),
+            )
+        )
+        active_console.print(
+            Text(
+                "Commands: numbers/ranges (e.g. 1,3-5) to toggle | 'all' | 'none' | 'done' | 'q'",
+                style="dim",
+            )
+        )
+        try:
+            choice = Prompt.ask("Selection", console=active_console, default="done").strip()
+        except (EOFError, KeyboardInterrupt):
+            return []
+        lowered = choice.lower()
+        if lowered in {"", "done", "d", "ok"}:
+            break
+        if lowered in {"q", "quit", "cancel"}:
+            return []
+        if lowered in {"all", "a"}:
+            selected_indices = set(range(1, total + 1))
+            continue
+        if lowered in {"none", "n"}:
+            selected_indices.clear()
+            continue
+        try:
+            toggled = parse_index_tokens(choice, total)
+        except ValueError as exc:
+            show_error(str(exc), console=active_console)
+            continue
+        selected_indices.symmetric_difference_update(toggled)
+    return [ordered[idx - 1] for idx in sorted(selected_indices)]
+
+
+def confirm_ollama_removal(
+    selected: Sequence[OllamaModel],
+    console: Console | None = None,
+) -> bool:
+    """Confirm removal of selected Ollama models via `ollama rm`."""
+    active_console = console or get_console()
+    total = sum(m.size_bytes for m in selected)
+    active_console.print(
+        Text.assemble(
+            ("Remove ", "bold yellow"),
+            (f"{len(selected)}", "bold red"),
+            (" Ollama model(s) via `ollama rm` (", "bold yellow"),
+            (format_size(total), "bold red"),
+            (")?", "bold yellow"),
+        )
+    )
+    try:
+        return Confirm.ask("Confirm Ollama model removal", console=active_console, default=False)
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def format_ollama_models_json(models: Sequence[OllamaModel]) -> str:
+    """Serialize local Ollama models to JSON."""
+    total = sum(m.size_bytes for m in models)
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "count": len(models),
+        "total_bytes": total,
+        "total_human": format_size(total),
+        "models": [
+            {
+                "name": m.name,
+                "model_id": m.model_id,
+                "size_bytes": m.size_bytes,
+                "size_human": format_size(m.size_bytes),
+                "modified": m.modified,
+            }
+            for m in models
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def build_hf_table(
+    repos: Sequence[HuggingFaceRepoItem],
+    selected_indices: set[int] | None = None,
+) -> Table:
+    """Build a Rich Table displaying cached HuggingFace Hub models/datasets/spaces."""
+    is_selectable = selected_indices is not None
+    table = Table(
+        title="Select HuggingFace Cached Repos" if is_selectable else "HuggingFace Hub Cache",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    if is_selectable:
+        table.add_column("#", justify="right", style="dim", no_wrap=True)
+        table.add_column("Selected", justify="center", no_wrap=True)
+    table.add_column("Repo ID", style="bold magenta", overflow="fold")
+    table.add_column("Type", style="cyan", no_wrap=True)
+    table.add_column("Age", justify="right", no_wrap=True)
+    table.add_column("Size", justify="right", style="bold green", no_wrap=True)
+
+    now = datetime.now(tz=timezone.utc)
+    for idx, repo in enumerate(repos, start=1):
+        row: list[Text | str] = []
+        if is_selectable and selected_indices is not None:
+            row.append(str(idx))
+            row.append(
+                Text("[x]", style="bold green")
+                if idx in selected_indices
+                else Text("[ ]", style="dim")
+            )
+        row.append(Text(repo.repo_id))
+        row.append(Text(repo.repo_type))
+        row.append(
+            Text(format_age(repo.modified_time, now=now), style=_get_age_style(repo.modified_time, now))
+        )
+        row.append(Text(format_size(repo.size_bytes), style="bold green"))
+        table.add_row(*row)
+    return table
+
+
+def show_hf_repos(repos: Sequence[HuggingFaceRepoItem], console: Console | None = None) -> None:
+    """Render cached HuggingFace Hub repos and total size."""
+    active_console = console or get_console()
+    if not repos:
+        active_console.print(
+            Panel(
+                Text("No cached HuggingFace Hub repositories found (0 repos, 0 B).", style="green"),
+                title="HuggingFace Hub Cache",
+                border_style="green",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+    active_console.print(build_hf_table(repos))
+    total = sum(r.size_bytes for r in repos)
+    summary = Text()
+    summary.append("Repos found: ", style="bold")
+    summary.append(f"{len(repos)}", style="bold cyan")
+    summary.append("   |   ", style="dim")
+    summary.append("Total reclaimable: ", style="bold")
+    summary.append(format_size(total), style="bold green")
+    active_console.print(
+        Panel(summary, title="HuggingFace Cache Summary", border_style="cyan", box=box.ROUNDED, expand=False)
+    )
+
+
+def select_hf_interactive(
+    repos: Sequence[HuggingFaceRepoItem],
+    console: Console | None = None,
+) -> list[HuggingFaceRepoItem]:
+    """Interactively select cached HuggingFace repos to clean."""
+    active_console = console or get_console()
+    ordered = list(repos)
+    if not ordered:
+        return []
+    total = len(ordered)
+    selected_indices: set[int] = set()
+
+    while True:
+        active_console.print(build_hf_table(ordered, selected_indices=selected_indices))
+        selected_bytes = sum(ordered[idx - 1].size_bytes for idx in selected_indices)
+        active_console.print(
+            Text.assemble(
+                ("Selected: ", "bold"),
+                (f"{len(selected_indices)}/{total}", "bold cyan"),
+                ("   |   ", "dim"),
+                ("Size: ", "bold"),
+                (format_size(selected_bytes), "bold green"),
+            )
+        )
+        active_console.print(
+            Text(
+                "Commands: numbers/ranges (e.g. 1,3-5) to toggle | 'all' | 'none' | 'done' | 'q'",
+                style="dim",
+            )
+        )
+        try:
+            choice = Prompt.ask("Selection", console=active_console, default="done").strip()
+        except (EOFError, KeyboardInterrupt):
+            return []
+        lowered = choice.lower()
+        if lowered in {"", "done", "d", "ok"}:
+            break
+        if lowered in {"q", "quit", "cancel"}:
+            return []
+        if lowered in {"all", "a"}:
+            selected_indices = set(range(1, total + 1))
+            continue
+        if lowered in {"none", "n"}:
+            selected_indices.clear()
+            continue
+        try:
+            toggled = parse_index_tokens(choice, total)
+        except ValueError as exc:
+            show_error(str(exc), console=active_console)
+            continue
+        selected_indices.symmetric_difference_update(toggled)
+    return [ordered[idx - 1] for idx in sorted(selected_indices)]
+
+
+def confirm_hf_clean(
+    selected: Sequence[HuggingFaceRepoItem],
+    console: Console | None = None,
+    *,
+    use_trash: bool = False,
+) -> bool:
+    """Confirm cleanup of selected HuggingFace cached repositories."""
+    active_console = console or get_console()
+    total = sum(r.size_bytes for r in selected)
+    verb = "move to Trash" if use_trash else "delete"
+    active_console.print(
+        Text.assemble(
+            (f"Are you sure you want to {verb} ", "bold yellow"),
+            (f"{len(selected)}", "bold red"),
+            (" HuggingFace repo(s) (", "bold yellow"),
+            (format_size(total), "bold red"),
+            (")?", "bold yellow"),
+        )
+    )
+    try:
+        return Confirm.ask("Confirm HuggingFace cleanup", console=active_console, default=False)
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def format_hf_repos_json(repos: Sequence[HuggingFaceRepoItem]) -> str:
+    """Serialize cached HuggingFace Hub repositories to JSON."""
+    total = sum(r.size_bytes for r in repos)
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "count": len(repos),
+        "total_reclaimable_bytes": total,
+        "total_reclaimable_human": format_size(total),
+        "repos": [
+            {
+                "repo_id": r.repo_id,
+                "repo_type": r.repo_type,
+                "path": str(r.path),
+                "size_bytes": r.size_bytes,
+                "size_human": format_size(r.size_bytes),
+                "modified_time": r.modified_time.isoformat(),
+            }
+            for r in repos
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+# ---- Doctor & CI Check UI ----
+
+
+def show_doctor_report(
+    checks: Sequence[DoctorCheck],
+    console: Console | None = None,
+) -> None:
+    """Render environment and safety diagnostic results for `devsweep doctor`."""
+    active_console = console or get_console()
+    table = Table(
+        title="DevSweep Environment Doctor",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Check", style="bold")
+    table.add_column("Status", justify="center", no_wrap=True)
+    table.add_column("Details", overflow="fold")
+
+    status_map = {
+        "ok": ("OK", "bold green"),
+        "warn": ("WARN", "bold yellow"),
+        "info": ("INFO", "cyan"),
+    }
+    for chk in checks:
+        label, style = status_map.get(chk.status, (chk.status.upper(), "white"))
+        table.add_row(Text(chk.name), Text(label, style=style), Text(chk.detail))
+
+    active_console.print(table)
+
+
+def format_doctor_json(checks: Sequence[DoctorCheck]) -> str:
+    """Serialize `devsweep doctor` diagnostic checks to JSON."""
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "healthy": all(c.status != "warn" for c in checks),
+        "checks": [
+            {"name": c.name, "status": c.status, "detail": c.detail}
+            for c in checks
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def show_check_result(
+    *,
+    total_bytes: int,
+    threshold_bytes: int,
+    count: int,
+    exceeded: bool,
+    console: Console | None = None,
+) -> None:
+    """Render threshold check summary for `devsweep check`."""
+    active_console = console or get_console()
+    status_label = "EXCEEDED" if exceeded else "PASS"
+    border = "red" if exceeded else "green"
+    body = Text()
+    body.append("Status:            ", style="bold")
+    body.append(f"{status_label}\n", style="bold red" if exceeded else "bold green")
+    body.append("Folders found:     ", style="bold")
+    body.append(f"{count}\n", style="bold cyan")
+    body.append("Total reclaimable: ", style="bold")
+    body.append(f"{format_size(total_bytes)}\n", style="bold yellow" if exceeded else "bold green")
+    body.append("Threshold:         ", style="bold")
+    body.append(format_size(threshold_bytes), style="dim")
+
+    active_console.print(
+        Panel(body, title="DevSweep Disk Check", border_style=border, box=box.ROUNDED, expand=False)
+    )
+
+
+def format_check_json(
+    *,
+    total_bytes: int,
+    threshold_bytes: int,
+    count: int,
+    exceeded: bool,
+    targets: Sequence[Path],
+) -> str:
+    """Serialize `devsweep check` results to JSON."""
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "status": "exceeded" if exceeded else "ok",
+        "exceeded": exceeded,
+        "count": count,
+        "total_reclaimable_bytes": total_bytes,
+        "total_reclaimable_human": format_size(total_bytes),
+        "threshold_bytes": threshold_bytes,
+        "threshold_human": format_size(threshold_bytes),
+        "targets": [str(t) for t in targets],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
