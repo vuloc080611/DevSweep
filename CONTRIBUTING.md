@@ -20,26 +20,31 @@ Thank you for your interest in contributing to **DevSweep**!
    pip install -e ".[dev]"
    ```
 
-> **Tip:** Never run `devsweep clean .` on this repository without `--dry-run` or excluding `.venv`, or DevSweep will offer to clean your own active development `.venv`!
+> **Note:** As of DevSweep v1.0.0, the **Active Virtualenv Guard** automatically protects your currently activated `.venv` from accidental deletion! Still, always pass `--dry-run` when testing destructive commands locally.
 
 ## Running Tests & Quality Checks
 
 ```bash
-# Run the full test suite
-pytest -v
+# Run the full test suite with coverage
+pytest -v --cov=devsweep --cov-report=term-missing
 
-# Optional: lint and type check (if installed)
+# Lint and strict type check
 ruff check devsweep tests
 mypy devsweep
+
+# Validate local config & environment diagnostics
+devsweep config validate
+devsweep doctor
 ```
 
 ## Coding & Safety Guidelines
 
-- Keep full Python 3.10+ type hints across `devsweep/` and `tests/`.
-- Never touch real user files in tests — always use `pytest`'s `tmp_path` fixture and mock external tools (e.g. `subprocess.run` for Docker, `shutil.rmtree` for permission errors).
-- Preserve all safety checks in `devsweep/cleaner.py` (protected paths, allowed scope containment, symlink/junction guards).
+- Maintain full Python 3.10+ strict type hints (`mypy --strict` passes with 0 errors) and PEP 561 `py.typed` compatibility.
+- Keep `"schema_version": "1.0"` and backward-compatible JSON keys across machine-readable outputs; update `devsweep/schema.py` when adding schema properties.
+- Never touch real user files in tests — always use `pytest`'s `tmp_path` fixture and mock external CLIs (`docker`, `ollama`, `shutil.rmtree`).
+- Preserve all safety checks in `devsweep/cleaner.py` and `devsweep/scanner.py` (protected paths, allowed scope containment, active venv guard, git-tracked guard, symlink/junction guards).
 
 ## Pull Requests & Commits
 
 - Use clear Conventional Commit messages (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
-- Ensure `pytest` passes completely before opening a pull request.
+- Ensure `pytest`, `ruff check devsweep tests`, and `mypy devsweep` all pass cleanly before opening a pull request.

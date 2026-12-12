@@ -1,12 +1,12 @@
-# 🧹 DevSweep
+# 🧹 DevSweep v1.0
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Typed](https://img.shields.io/badge/typing-PEP%20561%20typed-blue.svg)](https://peps.python.org/pep-0561/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/vuloc080611/DevSweep/blob/main/LICENSE)
-[![Built with Typer & Rich](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple.svg)](https://typer.tiangolo.com/)
 
-**The safest all-in-one disk cleaner for modern developers.** Reclaim **10–100+ GB** from stale project artifacts (`node_modules`, `.venv`, `target`, `.next`, `.svelte-kit`, `.NET bin/obj`, …), **global package & AI/LLM caches** (HuggingFace, Ollama, Playwright, `uv`, `pnpm`, Gradle, Xcode), and **Docker clutter** — with **Recycle Bin (`--trash`) recovery**, **Git-tracked source protection**, and **Docker named-volume safety** built in.
+**The safest all-in-one disk cleaner for modern developers & AI engineers.** Reclaim **10–100+ GB** across **42+ developer stacks**, **31 global package, IDE & AI/LLM caches** (including **per-model Ollama** & **per-repo HuggingFace** management), and **Docker clutter** — inside a **4-tab Universal TUI (`devsweep tui --all`)** with **7 Layers of Safety** built in.
 
 ---
 
@@ -16,7 +16,7 @@
   <img src="https://raw.githubusercontent.com/vuloc080611/DevSweep/main/assets/demo.gif" alt="DevSweep CLI Demo" width="760" />
 </p>
 
-### Real-World Before / After Example
+### Real-World Disk Audit X-Ray
 
 ```text
 $ devsweep audit ~
@@ -37,23 +37,23 @@ $ devsweep audit ~
 
 ---
 
-## Why DevSweep? (Comparison)
+## Why DevSweep v1.0?
 
-| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep** |
+| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.0** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Zero-install / isolated run** | `npx npkill` | Binary install | Docker CLI | **`uvx devsweep-cli`** / `pipx` / `uv tool` |
-| **Multi-stack project artifacts (25+ types)** | Profiles | ✅ | ❌ | ✅ **+ Git-Tracked Source Guard** |
-| **Move to Recycle Bin / Trash (`--trash`)** | ❌ Permanent | ❌ Permanent | ❌ Permanent | ✅ **Recoverable on Win / macOS / Linux** |
-| **Protects Docker Named DB Volumes by default** | ❌ | ❌ | ⚠️ Risk with `--volumes` | ✅ **Protects named volumes automatically** |
-| **Global Package, Browser & AI/LLM Caches** | ❌ | ❌ | ❌ | ✅ **HF, Ollama, Playwright, uv, pnpm, Gradle…** |
-| **Stale-project filter (`--older-than 30d`)** | Shows date | ✅ | Filter only | ✅ **Project activity age + `--older-than`** |
-| **One-command full-disk X-Ray & Lifetime Stats** | ❌ | ❌ | ❌ | ✅ **`devsweep audit` + `devsweep stats`** |
+| **Zero-install / isolated run** | `npx npkill` | Binary | Docker CLI | **`uvx devsweep-cli`** / `pipx` / `uv tool` |
+| **4-Tab Universal TUI (`--all`)** | Single list | ❌ | ❌ | ✅ **Projects • Global/AI • Docker • Ollama** |
+| **42+ Stacks + `[[custom_rules]]`** | Profiles | ~15 | ❌ | ✅ **42+ built-in + custom TOML rules** |
+| **Granular AI/LLM Cleanup** | ❌ | ❌ | ❌ | ✅ **`ollama rm` per-model + HF Hub per-repo** |
+| **7 Layers of Safety** | ❌ Permanent | ❌ Permanent | ⚠️ `--volumes` risk | ✅ **Trash, Active Venv, Git Guard, Dirty Guard, DB Volumes** |
+| **CI/CD & DevOps Ready** | ❌ | ❌ | Partial | ✅ **`doctor`, `check --fail`, `schema`, `md`/`csv`/`json`** |
+| **Typed Python SDK (`py.typed`)** | ❌ | ❌ | ❌ | ✅ **`import devsweep` with strict types** |
 
 ---
 
 ## Installation
 
-### Try Instantly (No Permanent Install — like `npx`)
+### Try Instantly (Zero Install)
 
 ```bash
 uvx devsweep-cli audit ~
@@ -61,13 +61,9 @@ uvx devsweep-cli audit ~
 
 ### Recommended: Isolated Environment (`pipx` or `uv tool`)
 
-Installing with `pipx` or `uv tool` keeps your global Python environment clean and avoids `PEP 668 externally-managed-environment` errors on Linux/macOS:
-
 ```bash
-# Using pipx (recommended)
 pipx install devsweep-cli
-
-# Or using uv
+# or
 uv tool install devsweep-cli
 ```
 
@@ -77,142 +73,123 @@ uv tool install devsweep-cli
 pip install devsweep-cli
 ```
 
-### Development Install (from source)
-
-```bash
-git clone https://github.com/vuloc080611/DevSweep.git
-cd DevSweep
-pip install -e ".[dev]"
-```
-
-### Verify Installation
+### Verify & Run Environment Doctor
 
 ```bash
 devsweep --version
-devsweep --help
+devsweep doctor
 ```
 
 ### Shell Completion
 
-DevSweep is built on Typer, so `devsweep` and every subcommand complete in your shell.
-
 ```bash
-devsweep --install-completion   # install completion for the shell it detects
-devsweep --show-completion      # print the script instead, to source it yourself
+devsweep --install-completion   # auto-detects PowerShell, bash, zsh, or fish
+devsweep --show-completion      # print completion script to source manually
 ```
 
-`--install-completion` detects your shell from the environment, writes the completion script into that shell's completion directory and prints the path it used, so completion takes effect in a new terminal. If it picks the wrong shell, run `--show-completion` and source the printed script from your own shell profile.
+### Homebrew & Scoop Packaging
 
-### Other Install Channels
-
-Scoop and Homebrew packaging are not published yet. [`packaging/README.md`](packaging/README.md) has a starter Scoop manifest, a Homebrew formula skeleton, and the steps to fill them in for a release.
+Release-synced templates live in [`packaging/`](https://github.com/vuloc080611/DevSweep/tree/main/packaging) (updated via `python scripts/sync_packaging.py --version <ver>`). See [`packaging/README.md`](https://github.com/vuloc080611/DevSweep/blob/main/packaging/README.md) for local tap/bucket install instructions.
 
 ---
 
-## Key Features
+## What's Inside v1.0
 
-| Category | Capabilities |
-| :--- | :--- |
-| **One-Command Disk Audit** | `devsweep audit [PATH]` scans workspace artifacts, global package/browser/IDE caches, AI/ML caches, and Docker in parallel and shows a proportional bar breakdown + free disk space before/after |
-| **25+ Stack Artifact Detection** | Detects `node_modules`, `.venv`, `venv`, marker-verified `.env`, `target`, `dist`, `build`, `out` (marker-verified), `.NET bin`/`obj` (marker-verified via `*.csproj`), `__pycache__`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.angular`, `coverage`, `.pytest_cache`, `.gradle`, `.turbo`, `.parcel-cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.hypothesis`, `.dart_tool`, `.terraform` |
-| **Ironclad Safety Guardrails** | **Git-Tracked Guard** (never deletes `build/` or `dist/` folders containing git-tracked source files), **Recycle Bin (`--trash`)**, OS root/system-tree protection, real symlink & Windows NTFS junction protection (Python 3.10–3.14), Windows `\\?\` long-path & read-only file handling, and hardlink size deduplication (`pnpm`/`uv`) |
-| **Global & AI/ML Caches** | `devsweep global scan/clean` for HuggingFace Hub, PyTorch, Whisper, Ollama (safe tool-managed listing — never corrupts blobs), Playwright, Puppeteer, Cypress, `pip`, `uv`, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, `cargo`, `go`, `gradle`, `nuget`, Android, and macOS Xcode `DerivedData` |
-| **Safe Docker Cleanup** | `devsweep docker scan/clean` protects **named volumes** (e.g. Postgres/MySQL DB volumes) by default, supports `--type image|container|volume|build_cache`, removes containers before images/volumes, and never force-removes active resources |
-| **Smart Filtering, Config & Stats** | `--older-than 30d`, `--min-size 50MB` / `--max-size 500MB` (support `50M`, `512MiB`), `--type`, `--sort size|age|path`, `--top N`, `--json`, `.devsweepignore`, `devsweep.toml`, and `devsweep stats` lifetime savings tracker |
+### 1. 4-Tab Universal Interactive TUI (`devsweep tui --all`)
 
----
-
-## Usage Examples
-
-### 1. Full Disk X-Ray Audit & Keyboard TUI
+Manage your entire machine from one zero-dependency keyboard-driven dashboard:
 
 ```bash
-# Audit current workspace + global/AI caches + Docker in one shot
-devsweep audit ~
-
-# Launch the full keyboard-driven interactive TUI (↑/↓, Space, /, sort, Trash toggle)
+# Single-tab project artifact TUI
 devsweep tui ~/projects
 
-# Machine-readable JSON output
-devsweep audit ~ --json
+# 4-Tab Universal TUI: [1: Projects | 2: Global & AI | 3: Docker | 4: Ollama LLMs]
+devsweep tui --all
 ```
 
-### 2. Scan & Clean Stale Project Artifacts Safely
+**Keyboard Controls:** `Tab` / `1`–`4` switch tabs • `↑`/`↓` (`j`/`k`) move • `Space` toggle • `a` all • `o` stale (`>30d`) • `n` none • `s` cycle sort • `t` live Trash/Permanent toggle • `/` live search • `i` inspector panel • `?` shortcuts overlay • `Enter` confirm • `q` quit.
+
+### 2. 7 Layers of Safety (Zero Regrets by Design)
+
+1. **Active Virtualenv / Self-Protection Guard**: Automatically detects `VIRTUAL_ENV`, `CONDA_PREFIX`, and `sys.prefix` and refuses to delete the environment you are currently running inside (`--include-active-venv` to inspect).
+2. **Git-Tracked File Guard**: Never deletes `build/`, `dist/`, `out/`, `target/`, `bin/`, or `obj/` directories containing git-tracked source files (`--include-tracked` to override).
+3. **Dirty Git Repo Guard (`--skip-dirty`)**: Opt-in protection to skip artifacts inside Git repositories with uncommitted work.
+4. **Recent Work Protection (`--protect-recent 7d`)**: Shield actively edited projects from accidental sweeps.
+5. **Reversible Trash / Recycle Bin (`--trash`)**: Uses `send2trash` on Windows, macOS, and Linux so you can restore deleted artifacts anytime.
+6. **Docker Named-Volume Protection**: Excludes unattached named volumes (Postgres/MySQL/Redis DB data) by default; opt-in `--include-named-volumes` marks them `[NAMED - DATA RISK]`.
+7. **OS Tree, Symlink, NTFS Junction & Long-Path Protection**: Blocks filesystem roots/OS trees, never traverses or deletes symlinks or Windows NTFS junctions (Python 3.10–3.14), recovers read-only files, handles Windows `\\?\` paths (>260 chars), and deduplicates hardlinks (`pnpm`/`uv`).
+
+### 3. 42+ Developer Stacks & User-Defined `[[custom_rules]]`
+
+- **JS / TS / Frontend / Monorepo:** `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.vite`, `.angular`, `.expo`, `.nx`, `.docusaurus`, `storybook-static`, `playwright-report`, `test-results`, `.turbo`, `.parcel-cache`, `dist`, `build`, `out` (marker-verified), `coverage`
+- **Python:** `.venv`, `venv`, marker-verified `.env` virtualenvs (never touches `.env` secret files!), `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.hypothesis`
+- **Systems / Native / Functional:** Rust `target`, Zig `.zig-cache` & `zig-out` (`build.zig`), Elixir `_build` & `deps` (`mix.exs`), Haskell `.stack-work` & `dist-newstyle`, C/C++ `cmake-build-*` (`CMakeLists.txt`), .NET `bin`/`obj` (`*.csproj`/`*.fsproj`/`*.vbproj`), Java/Kotlin `.gradle`
+- **Mobile / Game / Cloud IaC:** iOS `Pods` (`Podfile`), Dart/Flutter `.dart_tool`, Godot `.godot` (`project.godot`), Terraform `.terraform`, AWS CDK `cdk.out`, AWS SAM `.aws-sam`, Serverless `.serverless`
+- **Custom Rules:** Add your own stacks (e.g. Unity `Library`, Unreal `Intermediate`) directly in `devsweep.toml` via `[[custom_rules]]`.
+
+### 4. 31 Global Caches + Granular Ollama & HuggingFace Management
 
 ```bash
-# Find artifacts in projects untouched for 30+ days, sorted oldest-first
-devsweep scan ~/projects --older-than 30d --sort age
-
-# Show top 10 largest artifacts at least 50MB
-devsweep scan ~/projects --min-size 50MB --top 10
-
-# Show artifacts between 50MB and 500MB
-devsweep scan ~/projects --min-size 50MB --max-size 500MB
-
-# Move stale artifacts to OS Recycle Bin / Trash interactively (recoverable!)
-devsweep clean ~/projects --older-than 30d --trash --interactive
-
-# Strict project-marker verification (requires Cargo.toml / package.json for target/build/dist)
-devsweep scan ~/projects --strict-markers
-
-# Show only the compact summary panel without listing every path
-devsweep scan ~/projects --summary-only
-
-# Clean everything EXCEPT Python virtualenvs
-devsweep clean ~/projects --exclude-type venv --trash --interactive
-
-# Generate and inspect a starter devsweep.toml configuration
-devsweep config init
-devsweep config show
-
-# Save JSON reports to disk (supported on scan, audit, docker scan, and global scan)
-devsweep audit ~ --json --output audit-report.json
-
-# Filter by specific artifact categories
-devsweep clean ./workspace --type node_modules --type pycache --trash --yes
-
-# Keep the machine-readable report instead of printing it
-devsweep scan ./projects --json --output reports/scan.json
-```
-
-### 3. Scan & Clean Global Developer & AI/ML Caches
-
-```bash
-# Inspect all global package, browser, IDE, and AI caches
+# Inspect all 31 global package, IDE, browser & AI/ML caches
 devsweep global scan
-
-# Focus specifically on AI/ML model caches (HuggingFace, PyTorch, Ollama, Whisper)
 devsweep global scan --category ai
 
-# Interactively clean package manager & browser caches
-devsweep global clean --category packages --category browser --interactive
+# Granular per-model Ollama inspection & safe removal (via `ollama rm`, never raw blob deletion)
+devsweep global ollama list
+devsweep global ollama clean --interactive
+devsweep global ollama clean llama3:8b --yes
+
+# Granular per-repo HuggingFace Hub inspection & cleanup (models, datasets, spaces)
+devsweep global hf scan
+devsweep global hf clean --interactive --trash
 ```
 
-### 4. Safe Docker Cleanup (Database Named Volumes Protected!)
+Covers HuggingFace Hub, PyTorch, Whisper, Ollama, Playwright, Puppeteer, Cypress, `pip`, `uv`, Poetry, Conda, Pipenv, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, Cargo, Go, Gradle, NuGet, Composer, Dart/Flutter Pub, Zig, `pre-commit`, Android, VS Code `CachedData`, Cursor `CachedData`, JetBrains, and macOS Xcode `DerivedData`, CocoaPods, and SwiftPM.
+
+### 5. DevOps, CI/CD, Multi-Format Reports & Schemas
 
 ```bash
-# Scan unused Docker resources (named DB volumes are protected automatically)
-devsweep docker scan
+# Environment & safety diagnostics
+devsweep doctor
+devsweep doctor --json
 
-# Clean only Docker build cache and dangling images
-devsweep docker clean --type build_cache --type image --yes
+# Disk-budget check for CI/cron (exits with code 10 if over budget)
+devsweep check ~/projects --warn-above 5GB --fail
 
-# Explicitly inspect unattached named volumes (marked [NAMED - DATA RISK])
-devsweep docker scan --include-named-volumes
+# Multi-format report exports (table, json, md, csv)
+devsweep scan ~/projects --format md --output report.md
+devsweep audit ~ --format csv --output audit.csv
+devsweep docker scan --json --output docker.json
+
+# Strict config validation (exits with code 3 on invalid devsweep.toml)
+devsweep config init
+devsweep config validate
+
+# Formal Draft 2020-12 JSON Schemas (for IDE autocompletion & contract testing)
+devsweep schema --target config --output devsweep.schema.json
+devsweep schema --target scan
 ```
 
-### 5. Track Lifetime Reclaimed Space
+All JSON outputs include `"schema_version": "1.0"` for stable downstream integrations.
 
-```bash
-devsweep stats
-devsweep stats --json
-```
+---
+
+## Standardized Exit Codes
+
+| Code | Meaning |
+| :---: | :--- |
+| `0` | Success (`ExitCode.SUCCESS`) |
+| `1` | General runtime or validation error (`ExitCode.ERROR`) |
+| `2` | CLI usage / invalid flag combination (`ExitCode.USAGE_ERROR`) |
+| `3` | Invalid `devsweep.toml` syntax or schema (`ExitCode.CONFIG_ERROR`) |
+| `4` | External tool unavailable — e.g. Ollama unreachable (`ExitCode.EXTERNAL_TOOL_ERROR`) |
+| `10` | Disk budget exceeded in `devsweep check --fail` (`ExitCode.THRESHOLD_EXCEEDED`) |
 
 ---
 
 ## Configuration (`devsweep.toml`)
 
-Save personal or workspace defaults in `./devsweep.toml` or `~/.config/devsweep/config.toml` (CLI flags always take precedence):
+Save workspace or global defaults in `./devsweep.toml` or `~/.config/devsweep/config.toml` (validate with `devsweep config validate`):
 
 ```toml
 [clean]
@@ -220,13 +197,39 @@ trash = true
 
 [scan]
 older_than = "30d"
+protect_recent = "7d"
 min_size = "10MB"
+max_size = "5GB"
 sort = "size"
 strict_markers = false
+include_tracked = false
+include_active_venv = false
+skip_dirty = false
 exclude = ["vendor", "*archive*"]
+exclude_types = []
 
 [docker]
 include_named_volumes = false
+
+[[custom_rules]]
+name = "unity"
+dirs = ["Library", "Temp"]
+markers = ["ProjectSettings"]
+```
+
+---
+
+## Public Python SDK
+
+DevSweep ships with a PEP 561 `py.typed` marker and clean top-level exports:
+
+```python
+from pathlib import Path
+import devsweep
+
+results = devsweep.scan_paths([Path("~/projects")], skip_dirty=True)
+total_bytes = sum(item.size_bytes for item in results)
+print(f"Found {len(results)} cleanable folders ({total_bytes:,} bytes)")
 ```
 
 ---

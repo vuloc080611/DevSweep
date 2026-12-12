@@ -4,10 +4,29 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-12
 
 ### Added
-- **Maximum Size Filter (`--max-size`, `#18`)**: Complements `--min-size` on `devsweep scan` and `devsweep clean` by keeping only folders at or below a size threshold (e.g. `--max-size 500MB`), and rejects a minimum larger than the maximum.
+- **4-Tab Universal Interactive TUI (`devsweep tui --all`)**: Manage **Projects**, **Global & AI Caches**, **Docker**, and **Ollama LLMs** inside one keyboard-driven Rich TUI (`Tab`/`1`–`4` tab switching, live `/` filter, `i` Inspector panel, `?` Keyboard Shortcuts overlay, live `t` Trash/Permanent toggle).
+- **7 Layers of Safety**:
+  - **Active Virtualenv / Self-Protection Guard**: Automatically detects `VIRTUAL_ENV`, `CONDA_PREFIX`, and `sys.prefix` in both scanner and cleaner so DevSweep never deletes the environment currently running it (`--include-active-venv` to inspect).
+  - **Dirty Git Repository Guard (`--skip-dirty`)**: Skips cleanable folders inside Git repositories with uncommitted changes.
+  - **Recent Work Protection (`--protect-recent <duration>`)**: Excludes recently edited projects (e.g. `--protect-recent 7d`).
+- **42+ Developer Stacks & User-Defined `[[custom_rules]]`**: Added detection & marker-verified safety for `.nx`, `.docusaurus`, `storybook-static`, `playwright-report`, `test-results`, Zig (`.zig-cache`, `zig-out`), Elixir (`_build`, `deps`), Haskell (`.stack-work`, `dist-newstyle`), CMake (`cmake-build-*`), CocoaPods (`Pods`), Godot (`.godot`), and Cloud IaC (`cdk.out`, `.aws-sam`, `.serverless`), plus custom TOML rules via `[[custom_rules]]`.
+- **31 Global Caches + Granular AI/LLM Management (`#19`)**:
+  - Added Poetry, Conda, Pipenv, Composer, Dart/Flutter Pub, Zig, `pre-commit`, VS Code `CachedData`, Cursor `CachedData`, JetBrains IDE caches, and macOS CocoaPods & SwiftPM caches.
+  - Added **`devsweep global ollama list`** and **`devsweep global ollama clean`** for per-model inspection and safe removal via `ollama rm <model>` (never raw blob deletion).
+  - Added **`devsweep global hf scan`** and **`devsweep global hf clean`** for per-repo HuggingFace Hub model/dataset/space cleanup.
+- **DevOps, CI/CD & Multi-Format Exports**:
+  - **`devsweep doctor [--json]`**: Non-destructive diagnostics for Python/OS, Trash, Windows Long Paths, Git, Active Venv Guard, Docker, Ollama, `devsweep.toml`, and history storage.
+  - **`devsweep check [PATHS...] --warn-above <SIZE> [--fail]`**: Disk-budget gate exiting with code `10` when reclaimable space exceeds threshold.
+  - **`devsweep schema [--target config|scan|audit|docker|global|stats]`**: Emits formal Draft 2020-12 JSON Schemas; all JSON outputs now include `"schema_version": "1.0"`.
+  - **`--format table|json|md|csv`** across `scan`, `audit`, `docker scan`, and `global scan`, plus global `-q`/`--quiet` flag.
+  - **Strict Config Validation (`devsweep config validate [PATH]`)**: Rejects malformed TOML, unknown sections/keys, and invalid field types with deterministic exit code `3`.
+  - **Maximum Size Filter (`--max-size`, `#18`)**: Complements `--min-size` on `scan`, `clean`, and `tui`.
+- **Typed Public Python SDK & Release Hardening**:
+  - Added PEP 561 `devsweep/py.typed`, standardized `ExitCode` (`0`, `1`, `2`, `3`, `4`, `10`), and clean top-level SDK exports from `devsweep`.
+  - Added CI coverage gate, Node 24 Actions readiness (`FORCE_JAVASCRIPT_ACTIONS_TO_NODE24`), `SHA256SUMS.txt` release checksums, and `scripts/sync_packaging.py` for Homebrew & Scoop manifests.
 
 ## [0.6.0] - 2026-12-11
 
