@@ -429,9 +429,14 @@ markers = ["ProjectSettings"]
 # ---- 5. Expanded Global Caches, Ollama Per-Model & HuggingFace Per-Repo ----
 
 
-def test_expanded_global_caches_detection(tmp_path: Path) -> None:
+def test_expanded_global_caches_detection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verify newly added v1.0 global caches (Poetry, Conda, Zig, IDE, macOS) are discovered."""
     home = tmp_path / "home"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     # Linux XDG paths
     _make_file(home / ".cache" / "pypoetry" / "artifacts" / "a.whl", 200)
     _make_file(home / ".conda" / "pkgs" / "pkg.tar.bz2", 200)
