@@ -47,6 +47,8 @@ from devsweep.display import (
     format_doctor_json,
     format_global_caches_json,
     format_hf_repos_json,
+    format_history_entry_json,
+    format_history_json,
     format_ollama_models_json,
     format_scan_results_json,
     format_stats_json,
@@ -71,6 +73,8 @@ from devsweep.display import (
     show_global_caches,
     show_global_clean_summary,
     show_hf_repos,
+    show_history_entry_detail,
+    show_history_table,
     show_ollama_models,
     show_protected_named_volumes_notice,
     show_scan_results,
@@ -90,7 +94,14 @@ from devsweep.docker import (
 )
 from devsweep.doctor import run_doctor_checks
 from devsweep.errors import ConfigValidationError, ExitCode
-from devsweep.models import ScanResult
+from devsweep.history import (
+    get_history_entry,
+    load_history,
+    record_sweep,
+    reset_history,
+    summarize_history,
+)
+from devsweep.models import CleanupStatus, ScanResult
 from devsweep.reports import (
     format_audit_csv,
     format_audit_markdown,
@@ -102,6 +113,7 @@ from devsweep.reports import (
     format_scan_results_markdown,
     normalize_export_format,
 )
+from devsweep.risk import filter_by_max_risk, parse_risk_level
 from devsweep.scanner import (
     expand_scan_roots,
     filter_by_max_size,
@@ -113,7 +125,6 @@ from devsweep.scanner import (
     scan_paths,
 )
 from devsweep.schema import VALID_SCHEMA_TARGETS, get_json_schema
-from devsweep.stats import load_history, record_sweep, reset_history, summarize_history
 from devsweep.tui import is_interactive_tty, run_tui_selector, run_universal_tui
 from devsweep.utils import format_size, parse_duration, parse_size, resolve_user_path
 
@@ -186,11 +197,18 @@ config_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
+history_app = typer.Typer(
+    name="history",
+    help="Inspect recorded cleanup transactions, status, and restore guidance.",
+    epilog="Examples:\n\n  devsweep history\n\n  devsweep history show 20261217-001\n\n  devsweep history --json",
+    invoke_without_command=True,
+)
 global_app.add_typer(ollama_app, name="ollama")
 global_app.add_typer(hf_app, name="hf")
 app.add_typer(docker_app, name="docker")
 app.add_typer(global_app, name="global")
 app.add_typer(config_app, name="config")
+app.add_typer(history_app, name="history")
 
 
 @dataclass(slots=True)
@@ -206,6 +224,7 @@ class _ScanRunOutcome:
     skipped_dirty: list[Path]
     config: DevSweepConfig
     include_active_venv: bool
+    include_tracked: bool = False
 
 
 def _emit_report_payload(payload: str, output: Path | None, console: Console) -> None:
@@ -277,6 +296,7 @@ def _run_scan(
     exclude_types: list[str] | None = None,
     min_size: str | None = None,
     max_size: str | None = None,
+    max_risk: str | None = None,
     older_than: str | None = None,
     protect_recent: str | None = None,
     sort_by: str | None = None,
@@ -294,6 +314,7 @@ def _run_scan(
     eff_exclude_types_raw = list(cfg.exclude_types) + list(exclude_types or ())
     eff_min_size = min_size if min_size is not None else cfg.min_size
     eff_max_size = max_size if max_size is not None else cfg.max_size
+    eff_max_risk_raw = max_risk if max_risk is not None else cfg.max_risk
     eff_older_than = older_than if older_than is not None else cfg.older_than
     eff_protect_recent = protect_recent if protect_recent is not None else cfg.protect_recent
     eff_sort = (sort_by if sort_by is not None else cfg.sort).lower().strip()
@@ -311,6 +332,18 @@ def _run_scan(
             hint="Use --sort size, --sort age, or --sort path.",
         )
         raise typer.Exit(code=1)
+
+    parsed_max_risk = None
+    if eff_max_risk_raw is not None:
+        try:
+            parsed_max_risk = parse_risk_level(eff_max_risk_raw)
+        except ValueError as exc:
+            show_error(
+                str(exc),
+                console=console,
+                hint="Use --max-risk safe, --max-risk regenerable, or --max-risk caution.",
+            )
+            raise typer.Exit(code=int(ExitCode.USAGE_ERROR)) from exc
 
     raw_paths = paths if paths else [Path(".")]
     home_norm = os.path.normcase(str(Path.home().expanduser().resolve()))
@@ -484,6 +517,8 @@ def _run_scan(
     results = filter_by_max_size(results, max_size_bytes)
     results = filter_by_min_age(results, min_age)
     results = filter_by_protect_recent(results, protect_recent_td)
+    if parsed_max_risk is not None:
+        results = filter_by_max_risk(results, parsed_max_risk)
     results = sort_scan_results(results, sort_by=eff_sort)
     if top is not None and top > 0:
         results = results[:top]
@@ -499,6 +534,7 @@ def _run_scan(
         skipped_dirty=skipped_dirty,
         config=cfg,
         include_active_venv=eff_include_active_venv,
+        include_tracked=eff_include_tracked,
     )
 
 
@@ -660,6 +696,13 @@ def scan(
             help="Exclude recently modified projects (e.g. 7d, 24h).",
         ),
     ] = None,
+    max_risk: Annotated[
+        str | None,
+        typer.Option(
+            "--max-risk",
+            help="Only include artifacts at or below this risk tier: safe, regenerable, or caution.",
+        ),
+    ] = None,
     ignore_file: Annotated[
         Path | None,
         typer.Option(
@@ -731,6 +774,7 @@ def scan(
         exclude_types=exclude_types,
         min_size=min_size,
         max_size=max_size,
+        max_risk=max_risk,
         older_than=older_than,
         protect_recent=protect_recent,
         sort_by=sort_by,
@@ -855,6 +899,27 @@ def clean(
         str | None,
         typer.Option("--protect-recent", help="Exclude recently modified projects (e.g. 7d, 24h)."),
     ] = None,
+    max_risk: Annotated[
+        str | None,
+        typer.Option(
+            "--max-risk",
+            help="Only clean artifacts at or below this risk tier: safe, regenerable, or caution.",
+        ),
+    ] = None,
+    force_in_use: Annotated[
+        bool,
+        typer.Option(
+            "--force-in-use",
+            help="Allow cleaning directories flagged as currently in use by a lockfile or active process.",
+        ),
+    ] = False,
+    allow_modified: Annotated[
+        bool,
+        typer.Option(
+            "--allow-modified",
+            help="Allow cleaning directories modified between scan and delete (disables mtime TOCTOU guard).",
+        ),
+    ] = False,
     ignore_file: Annotated[
         Path | None,
         typer.Option("--ignore-file", help="Path to a custom gitignore-style ignore file."),
@@ -907,6 +972,7 @@ def clean(
         exclude_types=exclude_types,
         min_size=min_size,
         max_size=max_size,
+        max_risk=max_risk,
         older_than=older_than,
         protect_recent=protect_recent,
         sort_by=sort_by,
@@ -977,6 +1043,11 @@ def clean(
 
     target_paths = [item.path for item in selected]
     size_map = {item.path: item.size_bytes for item in selected}
+    mtime_map = (
+        None
+        if allow_modified
+        else {item.path: item.modified_time.timestamp() for item in selected}
+    )
 
     with deletion_progress(len(target_paths), active_console, use_trash=use_trash) as on_progress:
         delete_result = delete_folders(
@@ -986,19 +1057,33 @@ def clean(
             require_cleanable=True,
             use_trash=use_trash,
             allow_active_venv=outcome.include_active_venv,
+            allow_git_tracked=outcome.include_tracked,
+            allow_in_use=force_in_use,
+            expected_max_mtimes=mtime_map,
             custom_rules=outcome.config.custom_rules,
             on_progress=on_progress,
         )
 
-    record_sweep(
+    entry = record_sweep(
         command="clean",
         items_cleaned=delete_result.deleted_count,
         freed_bytes=delete_result.freed_bytes,
         used_trash=use_trash,
+        status=delete_result.status,
+        failed_count=delete_result.failed_count,
+        skipped_count=delete_result.skipped_count,
+        items=delete_result.records,
     )
-    show_delete_summary(delete_result, console=active_console, base_path=outcome.single_base)
+    show_delete_summary(
+        delete_result,
+        console=active_console,
+        base_path=outcome.single_base,
+        cleanup_id=entry.cleanup_id if entry is not None else None,
+    )
+    if delete_result.status == CleanupStatus.PARTIAL_SUCCESS:
+        raise typer.Exit(code=int(ExitCode.PARTIAL_SUCCESS))
     if delete_result.has_errors:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=int(ExitCode.ERROR))
 
 
 # ---- Docker Commands ----
@@ -1644,6 +1729,10 @@ def audit(
         int | None,
         typer.Option("--max-depth", "-d", min=0, help="Maximum directory depth for workspace scan."),
     ] = None,
+    top: Annotated[
+        int,
+        typer.Option("--top", min=1, help="Number of largest space consumers to display."),
+    ] = 10,
     json_output: Annotated[
         bool,
         typer.Option("--json", help="Emit audit summary as machine-readable JSON."),
@@ -1710,6 +1799,7 @@ def audit(
                 docker_available=docker_ok,
                 disk_free_bytes=disk_free,
                 disk_total_bytes=disk_total,
+                top_n=top,
             )
         elif fmt == "md":
             payload = format_audit_markdown(
@@ -1789,6 +1879,13 @@ def tui(
         str | None,
         typer.Option("--protect-recent", help="Exclude recently modified projects (e.g. 7d)."),
     ] = None,
+    max_risk: Annotated[
+        str | None,
+        typer.Option(
+            "--max-risk",
+            help="Only include artifacts at or below this risk tier: safe, regenerable, or caution.",
+        ),
+    ] = None,
     include_active_venv: Annotated[
         bool | None,
         typer.Option("--include-active-venv", help="Include currently active virtualenvs."),
@@ -1833,6 +1930,7 @@ def tui(
         exclude_types=exclude_types,
         min_size=min_size,
         max_size=max_size,
+        max_risk=max_risk,
         older_than=older_than,
         protect_recent=protect_recent,
         sort_by=sort_by,
@@ -2205,6 +2303,65 @@ def stats(
     show_stats_panel(summary, console=active_console)
 
 
+@history_app.callback()
+def history_list(
+    ctx: typer.Context,
+    limit: Annotated[
+        int,
+        typer.Option("--limit", "-n", min=1, help="Maximum number of recent runs to display."),
+    ] = 20,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output cleanup history as JSON."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """List recent cleanup transactions with status, freed space, and restorability."""
+    if ctx.invoked_subcommand is not None:
+        return
+    active_console = _resolve_console(ctx, no_color=no_color)
+    entries = list(reversed(load_history()))[:limit]
+    if json_output:
+        typer.echo(format_history_json(entries))
+        return
+    show_history_table(entries, console=active_console)
+
+
+@history_app.command("show")
+def history_show(
+    ctx: typer.Context,
+    cleanup_id: Annotated[
+        str,
+        typer.Argument(help="Cleanup transaction ID (e.g. 20261217-001)."),
+    ],
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output transaction details as JSON."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Inspect per-item details and restore instructions for a single cleanup run."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    entry = get_history_entry(cleanup_id)
+    if entry is None:
+        show_error(
+            f"Cleanup transaction not found: {cleanup_id}",
+            console=active_console,
+            hint="Run `devsweep history` to list available cleanup IDs.",
+        )
+        raise typer.Exit(code=int(ExitCode.ERROR))
+    if json_output:
+        typer.echo(format_history_entry_json(entry))
+        return
+    show_history_entry_detail(entry, console=active_console)
+
+
 @config_app.command("show")
 def config_show(
     ctx: typer.Context,
@@ -2224,6 +2381,7 @@ def config_show(
         f"protect_recent:        {cfg.protect_recent or '-'}",
         f"min_size:              {cfg.min_size or '-'}",
         f"max_size:              {cfg.max_size or '-'}",
+        f"max_risk:              {cfg.max_risk or '-'}",
         f"sort:                  {cfg.sort}",
         f"max_depth:             {cfg.max_depth if cfg.max_depth is not None else '-'}",
         f"strict_markers:        {cfg.strict_markers}",

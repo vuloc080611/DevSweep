@@ -4,7 +4,15 @@ import json
 
 from devsweep.models import SCHEMA_VERSION
 
-VALID_SCHEMA_TARGETS: tuple[str, ...] = ("config", "scan", "audit", "docker", "global", "stats")
+VALID_SCHEMA_TARGETS: tuple[str, ...] = (
+    "config",
+    "scan",
+    "audit",
+    "docker",
+    "global",
+    "stats",
+    "history",
+)
 
 _SCHEMAS: dict[str, dict[str, object]] = {
     "config": {
@@ -21,6 +29,7 @@ _SCHEMAS: dict[str, dict[str, object]] = {
                     "older_than": {"type": "string"},
                     "min_size": {"type": "string"},
                     "max_size": {"type": "string"},
+                    "max_risk": {"type": "string", "enum": ["safe", "regenerable", "caution"]},
                     "sort": {"type": "string", "enum": ["size", "age", "path"]},
                     "max_depth": {"type": "integer", "minimum": 0},
                     "exclude": {"type": "array", "items": {"type": "string"}},
@@ -35,6 +44,7 @@ _SCHEMAS: dict[str, dict[str, object]] = {
                     "protect_recent": {"type": "string"},
                     "min_size": {"type": "string"},
                     "max_size": {"type": "string"},
+                    "max_risk": {"type": "string", "enum": ["safe", "regenerable", "caution"]},
                     "sort": {"type": "string", "enum": ["size", "age", "path"]},
                     "max_depth": {"type": "integer", "minimum": 0},
                     "exclude": {"type": "array", "items": {"type": "string"}},
@@ -61,6 +71,7 @@ _SCHEMAS: dict[str, dict[str, object]] = {
                         "name": {"type": "string", "minLength": 1},
                         "dirs": {"type": "array", "minItems": 1, "items": {"type": "string"}},
                         "markers": {"type": "array", "items": {"type": "string"}},
+                        "risk": {"type": "string", "enum": ["safe", "regenerable", "caution"]},
                     },
                 },
             },
@@ -103,6 +114,12 @@ _SCHEMAS: dict[str, dict[str, object]] = {
                         "modified_time": {"type": "string", "format": "date-time"},
                         "activity_time": {"type": "string", "format": "date-time"},
                         "marker_verified": {"type": "boolean"},
+                        "risk_level": {
+                            "type": "string",
+                            "enum": ["safe", "regenerable", "caution", "protected"],
+                        },
+                        "risk_reason": {"type": "string"},
+                        "in_use": {"type": "boolean"},
                     },
                 },
             },
@@ -125,6 +142,8 @@ _SCHEMAS: dict[str, dict[str, object]] = {
             "disk_free_bytes": {"type": ["integer", "null"]},
             "disk_total_bytes": {"type": ["integer", "null"]},
             "categories": {"type": "object"},
+            "risk_breakdown": {"type": "object"},
+            "top_consumers": {"type": "array", "items": {"type": "object"}},
         },
     },
     "docker": {
@@ -187,6 +206,53 @@ _SCHEMAS: dict[str, dict[str, object]] = {
             "biggest_sweep_bytes": {"type": "integer", "minimum": 0},
             "biggest_sweep_human": {"type": "string"},
             "by_command": {"type": "object"},
+        },
+    },
+    "history": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": f"DevSweep Cleanup History JSON Output (v{SCHEMA_VERSION})",
+        "type": "object",
+        "required": ["schema_version", "count", "entries"],
+        "properties": {
+            "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "count": {"type": "integer", "minimum": 0},
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": [
+                        "cleanup_id",
+                        "timestamp",
+                        "command",
+                        "status",
+                        "items_cleaned",
+                        "freed_bytes",
+                        "restorable",
+                    ],
+                    "properties": {
+                        "cleanup_id": {"type": "string"},
+                        "timestamp": {"type": "string", "format": "date-time"},
+                        "command": {"type": "string"},
+                        "status": {
+                            "type": "string",
+                            "enum": [
+                                "success",
+                                "partial_success",
+                                "failed",
+                                "nothing_to_clean",
+                                "dry_run",
+                            ],
+                        },
+                        "items_cleaned": {"type": "integer", "minimum": 0},
+                        "failed_count": {"type": "integer", "minimum": 0},
+                        "skipped_count": {"type": "integer", "minimum": 0},
+                        "freed_bytes": {"type": "integer", "minimum": 0},
+                        "used_trash": {"type": "boolean"},
+                        "restorable": {"type": "boolean"},
+                        "items": {"type": "array", "items": {"type": "object"}},
+                    },
+                },
+            },
         },
     },
 }

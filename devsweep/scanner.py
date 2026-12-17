@@ -9,12 +9,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from devsweep.activity import detect_directory_in_use
 from devsweep.ignore import (
     DEFAULT_IGNORE_PATTERNS,
     IgnoreMatcher,
     build_ignore_matcher,
 )
 from devsweep.models import CustomRule, FolderType, ScanResult, ScanSummary
+from devsweep.risk import classify_folder_risk
 from devsweep.utils import is_entry_link, is_path_junction, resolve_user_path, to_extended_path
 
 DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(DEFAULT_IGNORE_PATTERNS)
@@ -764,8 +766,11 @@ def _walk_candidates(
             skipped_errors.append((Path(dir_path_str), str(exc)))
 
 
-def _measure_candidate(candidate: _Candidate) -> tuple[ScanResult | None, tuple[Path, str] | None]:
-    """Compute byte size and project activity timestamp for one candidate folder."""
+def _measure_candidate(
+    candidate: _Candidate,
+    custom_rules: Sequence[CustomRule] = (),
+) -> tuple[ScanResult | None, tuple[Path, str] | None]:
+    """Compute byte size, activity timestamp, risk tier, and in-use status for one candidate."""
     folder_path, folder_type, mtime, marker_verified = candidate
     dir_size = _calculate_dir_size_str(os.fspath(folder_path), set())
     if dir_size is None:
@@ -773,6 +778,15 @@ def _measure_candidate(candidate: _Candidate) -> tuple[ScanResult | None, tuple[
 
     folder_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
     project_dt = _get_project_activity_time(folder_path, mtime)
+    in_use, in_use_reason = detect_directory_in_use(folder_path)
+    assessment = classify_folder_risk(
+        folder_type,
+        marker_verified=marker_verified,
+        custom_rules=custom_rules,
+        folder_name=folder_path.name,
+        in_use=in_use,
+        in_use_reason=in_use_reason,
+    )
     return (
         ScanResult(
             path=folder_path,
@@ -781,6 +795,10 @@ def _measure_candidate(candidate: _Candidate) -> tuple[ScanResult | None, tuple[
             modified_time=folder_dt,
             project_modified_time=project_dt,
             marker_verified=marker_verified,
+            risk_level=assessment.level,
+            risk_reason=assessment.reason,
+            in_use=in_use,
+            in_use_reason=in_use_reason,
         ),
         None,
     )
@@ -790,19 +808,23 @@ def _measure_candidates(
     candidates: list[_Candidate],
     skipped_errors: list[tuple[Path, str]] | None = None,
     *,
+    custom_rules: Sequence[CustomRule] = (),
     parallel: bool = True,
 ) -> list[ScanResult]:
     """Measure candidate directory sizes sequentially or across worker threads."""
     if not candidates:
         return []
 
+    def _measure(cand: _Candidate) -> tuple[ScanResult | None, tuple[Path, str] | None]:
+        return _measure_candidate(cand, custom_rules=custom_rules)
+
     results: list[ScanResult] = []
     if parallel and len(candidates) > 1:
         max_workers = min(8, len(candidates), (os.cpu_count() or 2) * 2)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            measured = list(pool.map(_measure_candidate, candidates))
+            measured = list(pool.map(_measure, candidates))
     else:
-        measured = [_measure_candidate(c) for c in candidates]
+        measured = [_measure(c) for c in candidates]
 
     for item, err in measured:
         if err is not None:
@@ -946,7 +968,12 @@ def scan_directory(
         dirty_cache=dirty_cache,
     )
 
-    results = _measure_candidates(candidates, skipped_errors=skipped_errors, parallel=parallel)
+    results = _measure_candidates(
+        candidates,
+        skipped_errors=skipped_errors,
+        custom_rules=custom_rules,
+        parallel=parallel,
+    )
     results.sort(key=lambda item: item.path)
     return results
 

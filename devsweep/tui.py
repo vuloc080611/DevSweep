@@ -14,6 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from devsweep.display import (
+    RISK_STYLES,
     _format_display_path,
     _format_folder_type,
     _get_age_style,
@@ -22,6 +23,12 @@ from devsweep.display import (
     sort_scan_results,
 )
 from devsweep.models import DockerResource, GlobalCacheItem, OllamaModel, ScanResult
+from devsweep.risk import (
+    classify_docker_risk,
+    classify_global_cache_risk,
+    classify_ollama_risk,
+    classify_risk,
+)
 from devsweep.utils import format_age, format_size
 
 _SORT_MODES: tuple[str, ...] = ("size", "age", "path")
@@ -251,18 +258,28 @@ def render_tui(state: TuiState) -> Group:
 
     if state.show_inspector and visible:
         cur = visible[state.cursor]
+        assessment = classify_risk(cur)
+        activity_label = f"IN USE ({cur.in_use_reason})" if cur.in_use else "Idle"
         info = Text.assemble(
             ("Path: ", "bold"),
             (f"{cur.path}\n", "white"),
             ("Type: ", "bold"),
             (f"{_format_folder_type(cur.folder_type)}   |   ", "cyan"),
+            ("Classification: ", "bold"),
+            (f"{assessment.level.value.upper()}", RISK_STYLES[assessment.level]),
+            ("   |   Activity: ", "dim"),
+            (activity_label, "bold red" if cur.in_use else "green"),
+            ("\nReason: ", "bold"),
+            (f"{assessment.reason}\n", "white"),
+            ("Recommended: ", "bold"),
+            (f"{assessment.recommended_action}   |   ", "cyan"),
             ("Marker verified: ", "bold"),
             ("Yes" if cur.marker_verified else "No", "green" if cur.marker_verified else "yellow"),
             ("   |   Last active: ", "dim"),
             (cur.activity_time.strftime("%Y-%m-%d %H:%M UTC"), "white"),
         )
         renderables.append(
-            Panel(info, title="Inspector (i)", border_style="blue", box=box.ROUNDED, expand=False)
+            Panel(info, title="Artifact Inspector (i)", border_style="blue", box=box.ROUNDED, expand=False)
         )
 
     if state.show_help:
@@ -327,13 +344,14 @@ class UniversalTuiState:
                         ftype,
                         item.size_bytes,
                         item.path in self.selected_projects,
-                        f"Path: {item.path}",
+                        f"Path: {item.path}\nClassification: {classify_risk(item).level.value.upper()} — {classify_risk(item).reason}\nRecommended: {classify_risk(item).recommended_action}",
                     )
                 )
         elif self.active_tab == 1:
             for gc in self.global_items:
                 if q and q not in gc.name.lower() and q not in gc.category.value.lower():
                     continue
+                gc_risk = classify_global_cache_risk(gc)
                 rows.append(
                     (
                         gc.cache_id,
@@ -341,13 +359,14 @@ class UniversalTuiState:
                         gc.category.value,
                         gc.size_bytes,
                         gc.cache_id in self.selected_globals,
-                        f"Path: {gc.path} — {gc.description}",
+                        f"Path: {gc.path} — {gc.description}\nClassification: {gc_risk.level.value.upper()} — {gc_risk.reason}\nRecommended: {gc_risk.recommended_action}",
                     )
                 )
         elif self.active_tab == 2:
             for dr in self.docker_items:
                 if q and q not in dr.name.lower() and q not in dr.resource_type.value.lower():
                     continue
+                dr_risk = classify_docker_risk(dr)
                 rows.append(
                     (
                         dr.resource_id,
@@ -355,13 +374,14 @@ class UniversalTuiState:
                         dr.resource_type.value,
                         dr.size_bytes,
                         dr.resource_id in self.selected_docker,
-                        f"ID: {dr.resource_id} ({dr.status})",
+                        f"ID: {dr.resource_id} ({dr.status})\nClassification: {dr_risk.level.value.upper()} — {dr_risk.reason}\nRecommended: {dr_risk.recommended_action}",
                     )
                 )
         else:
             for om in self.ollama_items:
                 if q and q not in om.name.lower():
                     continue
+                om_risk = classify_ollama_risk(om)
                 rows.append(
                     (
                         om.name,
@@ -369,7 +389,7 @@ class UniversalTuiState:
                         "ollama",
                         om.size_bytes,
                         om.name in self.selected_ollama,
-                        f"Model ID: {om.model_id} | Modified: {om.modified} | Clean via `ollama rm`",
+                        f"Model ID: {om.model_id} | Modified: {om.modified} | Clean via `ollama rm`\nClassification: {om_risk.level.value.upper()} — {om_risk.reason}\nRecommended: {om_risk.recommended_action}",
                     )
                 )
         return rows

@@ -5,7 +5,49 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
+
+
+class RiskLevel(str, Enum):
+    """Four-tier cleanup risk classification shared across all DevSweep providers."""
+
+    SAFE = "safe"
+    REGENERABLE = "regenerable"
+    CAUTION = "caution"
+    PROTECTED = "protected"
+
+
+@dataclass(frozen=True, slots=True)
+class RiskAssessment:
+    """Structured risk classification with human-readable explanation and recommendation."""
+
+    level: RiskLevel
+    reason: str
+    recommended_action: str
+
+
+class CleanupStatus(str, Enum):
+    """Transactional outcome of a cleanup run."""
+
+    SUCCESS = "success"
+    PARTIAL_SUCCESS = "partial_success"
+    FAILED = "failed"
+    NOTHING_TO_CLEAN = "nothing_to_clean"
+    DRY_RUN = "dry_run"
+
+
+@dataclass(slots=True)
+class CleanupItemRecord:
+    """Per-item transaction log entry recorded during a cleanup run."""
+
+    path: str
+    size_bytes: int
+    risk_level: str
+    action: str
+    outcome: str
+    restorable: bool
+    timestamp: str
+    error: str | None = None
 
 
 class FolderType(str, Enum):
@@ -68,6 +110,7 @@ class CustomRule:
     name: str
     dirs: tuple[str, ...]
     markers: tuple[str, ...] = ()
+    risk: RiskLevel = RiskLevel.REGENERABLE
 
 
 @dataclass(slots=True)
@@ -80,6 +123,10 @@ class ScanResult:
     modified_time: datetime
     project_modified_time: datetime | None = None
     marker_verified: bool = True
+    risk_level: RiskLevel = RiskLevel.REGENERABLE
+    risk_reason: str = ""
+    in_use: bool = False
+    in_use_reason: str | None = None
 
     @property
     def activity_time(self) -> datetime:
@@ -106,13 +153,15 @@ class ScanSummary:
 
 @dataclass(slots=True)
 class DeleteResult:
-    """Aggregated outcome of a folder cleanup operation."""
+    """Aggregated transactional outcome of a folder cleanup operation."""
 
     deleted: list[Path] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
     skipped: list[tuple[Path, str]] = field(default_factory=list)
     freed_bytes: int = 0
     used_trash: bool = False
+    dry_run: bool = False
+    records: list[CleanupItemRecord] = field(default_factory=list)
 
     @property
     def deleted_count(self) -> int:
@@ -133,6 +182,19 @@ class DeleteResult:
     def has_errors(self) -> bool:
         """Return True if any deletions failed."""
         return bool(self.failed)
+
+    @property
+    def status(self) -> CleanupStatus:
+        """Return the exact transactional status of this cleanup run."""
+        if self.dry_run:
+            return CleanupStatus.DRY_RUN
+        if self.deleted and self.failed:
+            return CleanupStatus.PARTIAL_SUCCESS
+        if self.failed and not self.deleted:
+            return CleanupStatus.FAILED
+        if self.deleted:
+            return CleanupStatus.SUCCESS
+        return CleanupStatus.NOTHING_TO_CLEAN
 
 
 class DockerResourceType(str, Enum):
@@ -264,10 +326,16 @@ class HuggingFaceRepoItem:
 
 @dataclass(slots=True)
 class SweepHistoryEntry:
-    """Single recorded cleanup run stored for `devsweep stats`."""
+    """Single recorded cleanup transaction stored for `devsweep stats` and `devsweep history`."""
 
     timestamp: str
     command: str
     items_cleaned: int
     freed_bytes: int
     used_trash: bool = False
+    cleanup_id: str = ""
+    status: str = CleanupStatus.SUCCESS.value
+    failed_count: int = 0
+    skipped_count: int = 0
+    restorable: bool = False
+    items: list[CleanupItemRecord] = field(default_factory=list)

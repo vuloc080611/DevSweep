@@ -16,9 +16,11 @@ from rich.table import Table
 from rich.text import Text
 
 from devsweep.doctor import DoctorCheck
+from devsweep.history import get_trash_restore_hint
 from devsweep.models import (
     SCHEMA_VERSION,
     CacheCategory,
+    CleanupStatus,
     DeleteResult,
     DockerCleanResult,
     DockerResource,
@@ -28,9 +30,24 @@ from devsweep.models import (
     GlobalCleanResult,
     HuggingFaceRepoItem,
     OllamaModel,
+    RiskLevel,
     ScanResult,
+    SweepHistoryEntry,
+)
+from devsweep.risk import (
+    classify_docker_risk,
+    classify_global_cache_risk,
+    classify_risk,
+    summarize_risk_breakdown,
 )
 from devsweep.utils import format_age, format_size
+
+RISK_STYLES: dict[RiskLevel, str] = {
+    RiskLevel.SAFE: "bold green",
+    RiskLevel.REGENERABLE: "bold yellow",
+    RiskLevel.CAUTION: "bold dark_orange",
+    RiskLevel.PROTECTED: "bold red",
+}
 
 FOLDER_TYPE_STYLES: dict[FolderType, str] = {
     FolderType.NODE_MODULES: "bold yellow",
@@ -703,10 +720,29 @@ def show_delete_summary(
     result: DeleteResult,
     console: Console | None = None,
     base_path: Path | None = None,
+    cleanup_id: str | None = None,
 ) -> None:
-    """Display a detailed summary report after folder deletion/trashing completes."""
+    """Display a transactional summary report after folder deletion/trashing completes."""
     active_console = console or get_console()
+    tx_status = result.status
+    status_label = tx_status.value.replace("_", " ").upper()
+    status_style = (
+        "bold green"
+        if tx_status == CleanupStatus.SUCCESS
+        else (
+            "bold yellow"
+            if tx_status in {CleanupStatus.PARTIAL_SUCCESS, CleanupStatus.DRY_RUN, CleanupStatus.NOTHING_TO_CLEAN}
+            else "bold red"
+        )
+    )
+
     summary_text = Text()
+    summary_text.append("Status: ", style="bold")
+    summary_text.append(f"{status_label}", style=status_style)
+    if cleanup_id:
+        summary_text.append(f"   |   ID: {cleanup_id}", style="dim")
+    summary_text.append("\n")
+
     action_label = "Moved to Trash: " if result.used_trash else "Deleted: "
     summary_text.append(action_label, style="bold")
     summary_text.append(f"{result.deleted_count} folder(s)\n", style="bold cyan")
@@ -721,10 +757,16 @@ def show_delete_summary(
         summary_text.append("   |   ", style="dim")
         summary_text.append("Skipped: ", style="bold")
         summary_text.append(str(result.skipped_count), style="bold yellow")
+    if result.deleted_count > 0:
+        summary_text.append("\nRestorable: ", style="bold")
+        summary_text.append(
+            "Yes (OS Trash / Recycle Bin)" if result.used_trash else "No (permanent deletion)",
+            style="green" if result.used_trash else "dim",
+        )
 
-    if result.failed_count > 0:
+    if tx_status == CleanupStatus.FAILED:
         border_style = "red"
-    elif result.skipped_count > 0:
+    elif tx_status == CleanupStatus.PARTIAL_SUCCESS or result.skipped_count > 0:
         border_style = "yellow"
     else:
         border_style = "green"
@@ -1351,6 +1393,116 @@ def show_audit_dashboard(
         )
     )
 
+    risk_entries, top_consumers = _collect_audit_insights(
+        project_items=project_items,
+        global_items=global_items,
+        docker_items=docker_items,
+        top_n=10,
+    )
+    if risk_entries:
+        risk_breakdown = summarize_risk_breakdown(risk_entries)
+        risk_lines = Text()
+        for idx, level in enumerate(RiskLevel):
+            bucket = risk_breakdown[level.value]
+            if idx > 0:
+                risk_lines.append("\n")
+            risk_lines.append(f"[{level.value.upper():11s}] ", style=RISK_STYLES[level])
+            risk_lines.append(f"{bucket['count']:>3d} item(s)   ", style="cyan")
+            risk_lines.append(format_size(bucket["size_bytes"]), style="bold white")
+        active_console.print(
+            Panel(
+                risk_lines,
+                title="Risk Classification Breakdown",
+                border_style="blue",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+
+    if top_consumers:
+        top_table = Table(
+            title=f"Top {len(top_consumers)} Space Consumers & Recommendations",
+            box=box.ROUNDED,
+            header_style="bold white",
+            border_style="bright_black",
+            expand=False,
+        )
+        top_table.add_column("#", justify="right", style="dim", no_wrap=True)
+        top_table.add_column("Item", style="white", overflow="fold")
+        top_table.add_column("Source", style="cyan", no_wrap=True)
+        top_table.add_column("Risk", no_wrap=True)
+        top_table.add_column("Size", justify="right", style="bold green", no_wrap=True)
+        top_table.add_column("Recommendation", style="dim")
+
+        for rank, entry in enumerate(top_consumers, start=1):
+            lvl = RiskLevel(str(entry["risk_level"]))
+            top_table.add_row(
+                str(rank),
+                Text(str(entry["name"])),
+                Text(str(entry["source"])),
+                Text(lvl.value.upper(), style=RISK_STYLES[lvl]),
+                Text(str(entry["size_human"])),
+                Text(str(entry["recommended_action"])),
+            )
+        active_console.print(top_table)
+
+
+def _collect_audit_insights(
+    *,
+    project_items: Sequence[ScanResult],
+    global_items: Sequence[GlobalCacheItem],
+    docker_items: Sequence[DockerResource],
+    top_n: int = 10,
+) -> tuple[list[tuple[RiskLevel, int]], list[dict[str, object]]]:
+    """Compute unified risk breakdown entries and top-N space consumers across all categories."""
+    risk_entries: list[tuple[RiskLevel, int]] = []
+    consumers: list[dict[str, object]] = []
+
+    for item in project_items:
+        assessment = classify_risk(item)
+        risk_entries.append((assessment.level, item.size_bytes))
+        consumers.append(
+            {
+                "name": str(item.path),
+                "source": "project",
+                "size_bytes": item.size_bytes,
+                "size_human": format_size(item.size_bytes),
+                "risk_level": assessment.level.value,
+                "recommended_action": assessment.recommended_action,
+            }
+        )
+
+    for gc in global_items:
+        assessment = classify_global_cache_risk(gc)
+        risk_entries.append((assessment.level, gc.size_bytes))
+        consumers.append(
+            {
+                "name": gc.name,
+                "source": gc.category.value,
+                "size_bytes": gc.size_bytes,
+                "size_human": format_size(gc.size_bytes),
+                "risk_level": assessment.level.value,
+                "recommended_action": assessment.recommended_action,
+            }
+        )
+
+    for dr in docker_items:
+        assessment = classify_docker_risk(dr)
+        risk_entries.append((assessment.level, dr.size_bytes))
+        consumers.append(
+            {
+                "name": dr.name,
+                "source": f"docker:{dr.resource_type.value}",
+                "size_bytes": dr.size_bytes,
+                "size_human": format_size(dr.size_bytes),
+                "risk_level": assessment.level.value,
+                "recommended_action": assessment.recommended_action,
+            }
+        )
+
+    consumers.sort(key=lambda c: int(c["size_bytes"]), reverse=True)  # type: ignore[call-overload]
+    return risk_entries, consumers[: max(0, top_n)]
+
 
 def show_stats_panel(
     summary: dict[str, object],
@@ -1453,6 +1605,9 @@ def format_scan_results_json(
                 "modified_time": item.modified_time.isoformat(),
                 "activity_time": item.activity_time.isoformat(),
                 "marker_verified": item.marker_verified,
+                "risk_level": item.risk_level.value,
+                "risk_reason": item.risk_reason,
+                "in_use": item.in_use,
             }
             for item in ordered
         ],
@@ -1525,12 +1680,21 @@ def format_audit_json(
     docker_available: bool,
     disk_free_bytes: int | None = None,
     disk_total_bytes: int | None = None,
+    top_n: int = 10,
 ) -> str:
     """Serialize unified audit dashboard into machine-readable JSON."""
     proj_bytes = sum(i.size_bytes for i in project_items)
     global_bytes = sum(i.size_bytes for i in global_items)
     docker_bytes = sum(i.size_bytes for i in docker_items)
     total_bytes = proj_bytes + global_bytes + docker_bytes
+
+    risk_entries, top_consumers = _collect_audit_insights(
+        project_items=project_items,
+        global_items=global_items,
+        docker_items=docker_items,
+        top_n=top_n,
+    )
+    risk_breakdown = summarize_risk_breakdown(risk_entries)
 
     payload: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -1547,8 +1711,181 @@ def format_audit_json(
                 "bytes": docker_bytes,
             },
         },
+        "risk_breakdown": risk_breakdown,
+        "top_consumers": top_consumers,
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_history_json(entries: Sequence[SweepHistoryEntry]) -> str:
+    """Serialize cleanup transaction history list into JSON."""
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "count": len(entries),
+        "entries": [_history_entry_to_dict(e) for e in entries],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def format_history_entry_json(entry: SweepHistoryEntry) -> str:
+    """Serialize a single cleanup transaction entry into JSON."""
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "restore_hint": get_trash_restore_hint() if entry.restorable else None,
+        **_history_entry_to_dict(entry),
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _history_entry_to_dict(entry: SweepHistoryEntry) -> dict[str, object]:
+    return {
+        "cleanup_id": entry.cleanup_id,
+        "timestamp": entry.timestamp,
+        "command": entry.command,
+        "status": entry.status,
+        "items_cleaned": entry.items_cleaned,
+        "failed_count": entry.failed_count,
+        "skipped_count": entry.skipped_count,
+        "freed_bytes": entry.freed_bytes,
+        "freed_human": format_size(entry.freed_bytes),
+        "used_trash": entry.used_trash,
+        "restorable": entry.restorable,
+        "items": [
+            {
+                "path": rec.path,
+                "size_bytes": rec.size_bytes,
+                "size_human": format_size(rec.size_bytes),
+                "risk_level": rec.risk_level,
+                "action": rec.action,
+                "outcome": rec.outcome,
+                "restorable": rec.restorable,
+                "timestamp": rec.timestamp,
+                "error": rec.error,
+            }
+            for rec in entry.items
+        ],
+    }
+
+
+def show_history_table(
+    entries: Sequence[SweepHistoryEntry],
+    console: Console | None = None,
+) -> None:
+    """Render a Rich table of recorded cleanup transactions."""
+    active_console = console or get_console()
+    if not entries:
+        active_console.print(
+            Panel(
+                Text("No cleanup transactions recorded yet.", style="dim"),
+                title="DevSweep Cleanup History",
+                border_style="cyan",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+
+    table = Table(
+        title="DevSweep Cleanup History",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Cleanup ID", style="bold cyan", no_wrap=True)
+    table.add_column("Timestamp", style="dim", no_wrap=True)
+    table.add_column("Command", style="white", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Cleaned", justify="right", no_wrap=True)
+    table.add_column("Failed", justify="right", no_wrap=True)
+    table.add_column("Freed", justify="right", style="bold green", no_wrap=True)
+    table.add_column("Restorable", justify="center", no_wrap=True)
+
+    for entry in entries:
+        st_label = entry.status.replace("_", " ").upper()
+        st_style = (
+            "bold green"
+            if entry.status == CleanupStatus.SUCCESS.value
+            else ("bold yellow" if entry.status == CleanupStatus.PARTIAL_SUCCESS.value else "bold red")
+        )
+        table.add_row(
+            entry.cleanup_id,
+            entry.timestamp[:19].replace("T", " "),
+            entry.command,
+            Text(st_label, style=st_style),
+            str(entry.items_cleaned),
+            Text(str(entry.failed_count), style="bold red" if entry.failed_count > 0 else "dim"),
+            format_size(entry.freed_bytes),
+            Text("Yes (Trash)", style="green") if entry.restorable else Text("No", style="dim"),
+        )
+    active_console.print(table)
+    active_console.print(
+        Text("Tip: Run `devsweep history show <cleanup_id>` for full per-item transaction details.", style="dim")
+    )
+
+
+def show_history_entry_detail(
+    entry: SweepHistoryEntry,
+    console: Console | None = None,
+) -> None:
+    """Render full per-item breakdown and restore guidance for a single cleanup transaction."""
+    active_console = console or get_console()
+    header = Text()
+    header.append("Cleanup ID: ", style="bold")
+    header.append(f"{entry.cleanup_id}\n", style="bold cyan")
+    header.append("Timestamp:  ", style="bold")
+    header.append(f"{entry.timestamp}\n", style="white")
+    header.append("Command:    ", style="bold")
+    header.append(f"{entry.command}   |   ", style="white")
+    header.append("Status: ", style="bold")
+    header.append(f"{entry.status.replace('_', ' ').upper()}\n", style="bold green" if entry.status == "success" else "bold yellow")
+    header.append("Freed:      ", style="bold")
+    header.append(f"{format_size(entry.freed_bytes)}   |   ", style="bold green")
+    header.append("Restorable: ", style="bold")
+    header.append("Yes (Trash)" if entry.restorable else "No (Permanent / Native CLI)", style="green" if entry.restorable else "dim")
+    if entry.restorable:
+        header.append(f"\nRestore:    {get_trash_restore_hint()}", style="cyan")
+
+    active_console.print(
+        Panel(header, title=f"Cleanup Transaction {entry.cleanup_id}", border_style="cyan", box=box.ROUNDED, expand=False)
+    )
+
+    if not entry.items:
+        active_console.print(Text("No per-item breakdown recorded for this run.", style="dim"))
+        return
+
+    table = Table(
+        title="Processed Items",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Path", style="white", overflow="fold")
+    table.add_column("Risk", no_wrap=True)
+    table.add_column("Action", no_wrap=True)
+    table.add_column("Outcome", no_wrap=True)
+    table.add_column("Size", justify="right", no_wrap=True)
+    table.add_column("Restorable", justify="center", no_wrap=True)
+    table.add_column("Note / Error", style="dim", overflow="fold")
+
+    for rec in entry.items:
+        try:
+            lvl = RiskLevel(rec.risk_level)
+            risk_text = Text(lvl.value.upper(), style=RISK_STYLES[lvl])
+        except ValueError:
+            risk_text = Text(rec.risk_level.upper())
+        out_style = "green" if rec.outcome == "cleaned" else ("red" if rec.outcome == "failed" else "yellow")
+        table.add_row(
+            rec.path,
+            risk_text,
+            rec.action,
+            Text(rec.outcome.upper(), style=out_style),
+            format_size(rec.size_bytes),
+            Text("Yes", style="green") if rec.restorable else Text("No", style="dim"),
+            rec.error or "-",
+        )
+    active_console.print(table)
 
 
 def format_stats_json(summary: dict[str, object]) -> str:

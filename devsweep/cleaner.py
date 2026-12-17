@@ -1,15 +1,27 @@
-"""Safe folder deletion, Recycle Bin/Trash support, and protected path validation logic."""
+"""Safe folder deletion, TOCTOU pre-delete revalidation, Recycle Bin/Trash, and transactions."""
+
+from __future__ import annotations
 
 import os
 import posixpath
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from send2trash import send2trash
 
-from devsweep.models import CustomRule, DeleteResult
-from devsweep.scanner import calculate_dir_size, is_active_virtualenv, is_cleanable_folder
+from devsweep.activity import detect_directory_in_use
+from devsweep.models import CleanupItemRecord, CustomRule, DeleteResult, FolderType, RiskLevel
+from devsweep.risk import classify_folder_risk
+from devsweep.scanner import (
+    _GIT_GUARD_SENSITIVE_NAMES,
+    calculate_dir_size,
+    classify_folder,
+    has_git_tracked_files,
+    is_active_virtualenv,
+    is_cleanable_folder,
+)
 from devsweep.utils import is_path_junction, safe_rmtree, to_extended_path
 
 _POSIX_ANCESTOR_PROTECTED: tuple[str, ...] = (
@@ -157,12 +169,49 @@ def is_protected_path(path: Path) -> bool:
     return False
 
 
+def _find_symlink_or_junction_in_ancestors(
+    raw_path: Path,
+    allowed_roots: Sequence[Path] | None = None,
+) -> Path | None:
+    """Walk un-resolved path segments below allowed_roots to detect TOCTOU parent symlink swaps."""
+    abs_unnormalized = Path(os.path.abspath(os.fspath(raw_path.expanduser())))
+    stop_norms: set[str] = set()
+    if allowed_roots is not None:
+        for root in allowed_roots:
+            try:
+                stop_norms.add(os.path.normcase(os.path.abspath(os.fspath(root.expanduser()))))
+                stop_norms.add(os.path.normcase(str(root.expanduser().resolve())))
+            except OSError:
+                continue
+
+    current = abs_unnormalized
+    visited = 0
+    while visited < 256:
+        visited += 1
+        cur_norm = os.path.normcase(str(current))
+        if cur_norm in stop_norms:
+            break
+        try:
+            if current.is_symlink() or is_path_junction(current):
+                return current
+        except OSError:
+            return current
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return None
+
+
 def validate_deletion_target(
     path: Path,
     allowed_roots: Sequence[Path] | None = None,
     require_cleanable: bool = True,
     *,
     allow_active_venv: bool = False,
+    allow_git_tracked: bool = True,
+    allow_in_use: bool = True,
+    expected_max_mtime: float | None = None,
     custom_rules: Sequence[CustomRule] = (),
 ) -> tuple[bool, str | None]:
     """Validate that path is safe to delete and within allowed cleanup boundaries."""
@@ -171,6 +220,10 @@ def validate_deletion_target(
             return False, "Refusing to delete symlink or NTFS junction."
     except OSError as exc:
         return False, str(exc)
+
+    bad_ancestor = _find_symlink_or_junction_in_ancestors(path, allowed_roots=allowed_roots)
+    if bad_ancestor is not None:
+        return False, f"Refusing to delete through symlink or NTFS junction ancestor: {bad_ancestor}"
 
     try:
         resolved = path.expanduser().resolve()
@@ -201,6 +254,26 @@ def validate_deletion_target(
     if require_cleanable and not is_cleanable_folder(resolved, custom_rules=custom_rules):
         return False, f"Path is not a recognized cleanable folder: {resolved}"
 
+    if (
+        not allow_git_tracked
+        and resolved.name in _GIT_GUARD_SENSITIVE_NAMES
+        and has_git_tracked_files(resolved)
+    ):
+        return False, f"Refusing to delete directory containing Git-tracked files: {resolved}"
+
+    if not allow_in_use:
+        in_use, in_use_reason = detect_directory_in_use(resolved)
+        if in_use:
+            return False, f"Refusing to delete directory currently in use: {in_use_reason}"
+
+    if expected_max_mtime is not None:
+        try:
+            current_mtime = os.lstat(resolved).st_mtime
+            if current_mtime > expected_max_mtime + 1.0:
+                return False, f"Directory was modified after scan started (TOCTOU guard): {resolved}"
+        except OSError as exc:
+            return False, str(exc)
+
     return True, None
 
 
@@ -214,6 +287,10 @@ def move_to_trash(path: Path) -> None:
     send2trash(target)
 
 
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).isoformat()
+
+
 def delete_folders(
     paths: Sequence[Path],
     allowed_roots: Sequence[Path] | None = None,
@@ -222,29 +299,59 @@ def delete_folders(
     dry_run: bool = False,
     use_trash: bool = False,
     allow_active_venv: bool = False,
+    allow_git_tracked: bool = True,
+    allow_in_use: bool = True,
+    expected_max_mtimes: Mapping[Path, float] | None = None,
     custom_rules: Sequence[CustomRule] = (),
     on_progress: Callable[[Path, int, int], None] | None = None,
 ) -> DeleteResult:
-    """Safely delete or move validated directories to Trash and return DeleteResult."""
-    result = DeleteResult(used_trash=use_trash)
+    """Safely revalidate and delete or trash directories, returning a transactional DeleteResult."""
+    result = DeleteResult(used_trash=use_trash, dry_run=dry_run)
     total = len(paths)
     normalized_sizes: dict[Path, int] = (
         {_normalize_path(k): v for k, v in sizes.items()} if sizes is not None else {}
+    )
+    normalized_mtimes: dict[Path, float] = (
+        {_normalize_path(k): v for k, v in expected_max_mtimes.items()}
+        if expected_max_mtimes is not None
+        else {}
     )
 
     for index, raw_path in enumerate(paths, start=1):
         if on_progress is not None:
             on_progress(raw_path, index, total)
 
+        try:
+            norm_lookup = _normalize_path(raw_path)
+            expected_mtime = normalized_mtimes.get(norm_lookup)
+        except OSError:
+            expected_mtime = None
+
         is_valid, reason = validate_deletion_target(
             raw_path,
             allowed_roots=allowed_roots,
             require_cleanable=require_cleanable,
             allow_active_venv=allow_active_venv,
+            allow_git_tracked=allow_git_tracked,
+            allow_in_use=allow_in_use,
+            expected_max_mtime=expected_mtime,
             custom_rules=custom_rules,
         )
         if not is_valid:
-            result.skipped.append((raw_path, reason or "Validation failed"))
+            msg = reason or "Validation failed"
+            result.skipped.append((raw_path, msg))
+            result.records.append(
+                CleanupItemRecord(
+                    path=str(raw_path),
+                    size_bytes=0,
+                    risk_level=RiskLevel.PROTECTED.value,
+                    action="skipped",
+                    outcome="skipped",
+                    restorable=False,
+                    timestamp=_utc_now_iso(),
+                    error=msg,
+                )
+            )
             continue
 
         resolved = raw_path.expanduser().resolve()
@@ -253,21 +360,86 @@ def delete_folders(
         if folder_size is None:
             folder_size = calculate_dir_size(resolved)
 
+        folder_type = classify_folder(resolved, custom_rules=custom_rules) or FolderType.OTHER
+        assessment = classify_folder_risk(
+            folder_type,
+            custom_rules=custom_rules,
+            folder_name=resolved.name,
+        )
+
         if dry_run:
-            action = "Dry run - no files moved to Trash" if use_trash else "Dry run - no files deleted"
-            result.skipped.append((raw_path, action))
+            action_msg = (
+                "Dry run - no files moved to Trash" if use_trash else "Dry run - no files deleted"
+            )
+            result.skipped.append((raw_path, action_msg))
+            result.records.append(
+                CleanupItemRecord(
+                    path=str(resolved),
+                    size_bytes=folder_size,
+                    risk_level=assessment.level.value,
+                    action="dry_run",
+                    outcome="skipped",
+                    restorable=False,
+                    timestamp=_utc_now_iso(),
+                    error=action_msg,
+                )
+            )
             continue
 
+        # Final micro-window TOCTOU check right before filesystem mutation.
+        if raw_path.is_symlink() or is_path_junction(raw_path) or resolved.is_symlink():
+            msg = "Refusing to delete: target became a symlink or NTFS junction before removal."
+            result.skipped.append((raw_path, msg))
+            result.records.append(
+                CleanupItemRecord(
+                    path=str(raw_path),
+                    size_bytes=folder_size,
+                    risk_level=RiskLevel.PROTECTED.value,
+                    action="skipped",
+                    outcome="skipped",
+                    restorable=False,
+                    timestamp=_utc_now_iso(),
+                    error=msg,
+                )
+            )
+            continue
+
+        action_name = "trash" if use_trash else "permanent_delete"
         try:
             if use_trash:
                 move_to_trash(resolved)
             else:
                 safe_rmtree(resolved)
         except (PermissionError, OSError, RuntimeError) as exc:
-            result.failed.append((raw_path, str(exc)))
+            err_msg = str(exc)
+            result.failed.append((raw_path, err_msg))
+            result.records.append(
+                CleanupItemRecord(
+                    path=str(resolved),
+                    size_bytes=folder_size,
+                    risk_level=assessment.level.value,
+                    action=action_name,
+                    outcome="failed",
+                    restorable=False,
+                    timestamp=_utc_now_iso(),
+                    error=err_msg,
+                )
+            )
             continue
 
         result.deleted.append(raw_path)
         result.freed_bytes += folder_size
+        result.records.append(
+            CleanupItemRecord(
+                path=str(resolved),
+                size_bytes=folder_size,
+                risk_level=assessment.level.value,
+                action=action_name,
+                outcome="cleaned",
+                restorable=use_trash,
+                timestamp=_utc_now_iso(),
+                error=None,
+            )
+        )
 
     return result

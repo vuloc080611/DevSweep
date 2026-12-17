@@ -11,6 +11,7 @@ class ExitCode(IntEnum):
     USAGE_ERROR = 2
     CONFIG_ERROR = 3
     EXTERNAL_TOOL_ERROR = 4
+    PARTIAL_SUCCESS = 5
     THRESHOLD_EXCEEDED = 10
 
 

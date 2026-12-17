@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from devsweep.errors import ConfigValidationError
-from devsweep.models import CustomRule
+from devsweep.models import CustomRule, RiskLevel
+from devsweep.risk import parse_risk_level
 from devsweep.utils import parse_duration, parse_size
 
 if sys.version_info >= (3, 11):
@@ -17,13 +18,24 @@ else:
 
 _KNOWN_TOP_SECTIONS = frozenset({"clean", "scan", "docker", "custom_rules"})
 _KNOWN_CLEAN_KEYS = frozenset(
-    {"trash", "older_than", "min_size", "max_size", "sort", "max_depth", "exclude", "exclude_types"}
+    {
+        "trash",
+        "older_than",
+        "min_size",
+        "max_size",
+        "max_risk",
+        "sort",
+        "max_depth",
+        "exclude",
+        "exclude_types",
+    }
 )
 _KNOWN_SCAN_KEYS = frozenset(
     {
         "older_than",
         "min_size",
         "max_size",
+        "max_risk",
         "sort",
         "max_depth",
         "exclude",
@@ -47,6 +59,7 @@ class DevSweepConfig:
     older_than: str | None = None
     min_size: str | None = None
     max_size: str | None = None
+    max_risk: str | None = None
     sort: str = "size"
     max_depth: int | None = None
     exclude: list[str] = field(default_factory=list)
@@ -215,6 +228,17 @@ def _parse_and_validate_dict(
         else:
             errors.append("'docker.include_named_volumes' must be a boolean.")
 
+    if "max_risk" in scan_sec or "max_risk" in clean_sec:
+        raw_max_risk = scan_sec.get("max_risk", clean_sec.get("max_risk"))
+        if raw_max_risk is not None:
+            if not isinstance(raw_max_risk, str) or not raw_max_risk.strip():
+                errors.append("'max_risk' must be one of: safe, regenerable, caution.")
+            else:
+                try:
+                    cfg.max_risk = parse_risk_level(raw_max_risk).value
+                except ValueError as exc:
+                    errors.append(f"Invalid 'max_risk': {exc}")
+
     if "custom_rules" in data:
         raw_rules = data["custom_rules"]
         if not isinstance(raw_rules, list):
@@ -225,11 +249,22 @@ def _parse_and_validate_dict(
                     errors.append(f"custom_rules[{idx}] must be a table.")
                     continue
                 for rk in entry:
-                    if rk not in {"name", "dirs", "markers"}:
+                    if rk not in {"name", "dirs", "markers", "risk"}:
                         errors.append(f"Unknown key 'custom_rules[{idx}].{rk}'.")
                 r_name = entry.get("name")
                 r_dirs = entry.get("dirs")
                 r_markers = entry.get("markers", [])
+                r_risk_raw = entry.get("risk")
+                r_risk = RiskLevel.REGENERABLE
+                if r_risk_raw is not None:
+                    if not isinstance(r_risk_raw, str):
+                        errors.append(f"custom_rules[{idx}].risk must be a string (safe, regenerable, caution).")
+                        continue
+                    try:
+                        r_risk = parse_risk_level(r_risk_raw)
+                    except ValueError as exc:
+                        errors.append(f"custom_rules[{idx}].risk: {exc}")
+                        continue
                 if not isinstance(r_name, str) or not r_name.strip():
                     errors.append(f"custom_rules[{idx}].name must be a non-empty string.")
                     continue
@@ -250,6 +285,7 @@ def _parse_and_validate_dict(
                         name=r_name.strip(),
                         dirs=tuple(d.strip() for d in r_dirs),
                         markers=tuple(m.strip() for m in r_markers),
+                        risk=r_risk,
                     )
                 )
 

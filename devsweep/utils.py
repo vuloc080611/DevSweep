@@ -194,8 +194,10 @@ def is_path_junction(path: Path) -> bool:
 
 
 def _handle_readonly_retry(func: Callable[[Any], Any], path: str, exc: BaseException) -> None:
-    """Clear read-only attributes on Windows/POSIX PermissionError and retry once."""
+    """Clear read-only attributes on Windows/POSIX PermissionError and retry once (never follows links)."""
     if not isinstance(exc, PermissionError):
+        raise exc
+    if os.path.islink(path) or is_path_junction(Path(path)):
         raise exc
     try:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
