@@ -40,7 +40,7 @@ def _history_file_lock(history_path: Path, timeout: float = 10.0) -> Iterator[No
             try:
                 while True:
                     try:
-                        if os.name == "nt" or sys.platform == "win32":
+                        if sys.platform == "win32":
                             import msvcrt
 
                             fh.seek(0)
@@ -63,7 +63,7 @@ def _history_file_lock(history_path: Path, timeout: float = 10.0) -> Iterator[No
             finally:
                 if locked:
                     try:
-                        if os.name == "nt" or sys.platform == "win32":
+                        if sys.platform == "win32":
                             import msvcrt
 
                             fh.seek(0)

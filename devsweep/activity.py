@@ -24,7 +24,7 @@ _LOCK_MARKER_RELPATHS: tuple[str, ...] = (
 
 def _is_windows_file_locked(file_path: Path) -> bool:
     """Return True if a file on Windows is currently exclusively locked by another process."""
-    if os.name != "nt" and sys.platform != "win32":
+    if sys.platform != "win32":
         return False
     if not file_path.is_file():
         return False
