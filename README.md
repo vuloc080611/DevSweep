@@ -1,4 +1,4 @@
-# 🧹 DevSweep v1.0
+# 🧹 DevSweep v1.1
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
@@ -6,7 +6,32 @@
 [![Typed](https://img.shields.io/badge/typing-PEP%20561%20typed-blue.svg)](https://peps.python.org/pep-0561/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/vuloc080611/DevSweep/blob/main/LICENSE)
 
-**The safest all-in-one disk cleaner for modern developers & AI engineers.** Reclaim **10–100+ GB** across **42+ developer stacks**, **31 global package, IDE & AI/LLM caches** (including **per-model Ollama** & **per-repo HuggingFace** management), and **Docker clutter** — inside a **4-tab Universal TUI (`devsweep tui --all`)** with **7 Layers of Safety** built in.
+**Intelligent, risk-aware disk space management for developers** — **Understand** what consumes disk space, **Evaluate** cleanup risk before touching anything, and **Clean Safely** with TOCTOU revalidation, reversible Trash, and audit-grade history across **42+ developer stacks**, **31 global & AI/LLM caches**, and **Docker**.
+
+---
+
+## Quick Start (4 Steps)
+
+```bash
+# 1. Install in an isolated environment (or try zero-install via `uvx devsweep-cli audit ~`)
+pipx install devsweep-cli
+
+# 2. Understand: inspect disk usage, risk tiers, and top space consumers
+devsweep audit ~
+
+# 3. Evaluate: preview what would be cleaned (zero files deleted)
+devsweep clean ~/projects --dry-run
+
+# 4. Clean safely: move selected artifacts to OS Trash, then review cleanup history
+devsweep clean ~/projects --interactive --trash
+devsweep history
+```
+
+Want to clean only low-risk caches automatically? Cap risk with `--max-risk safe`:
+
+```bash
+devsweep clean ~/projects --max-risk safe --trash --yes
+```
 
 ---
 
@@ -37,17 +62,17 @@ $ devsweep audit ~
 
 ---
 
-## Why DevSweep v1.0?
+## Why DevSweep?
 
-| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.0** |
+| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.1** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Zero-install / isolated run** | `npx npkill` | Binary | Docker CLI | **`uvx devsweep-cli`** / `pipx` / `uv tool` |
-| **4-Tab Universal TUI (`--all`)** | Single list | ❌ | ❌ | ✅ **Projects • Global/AI • Docker • Ollama** |
-| **42+ Stacks + `[[custom_rules]]`** | Profiles | ~15 | ❌ | ✅ **42+ built-in + custom TOML rules** |
+| **4-Tier Risk Classification** | ❌ | ❌ | ❌ | ✅ **`SAFE` / `REGENERABLE` / `CAUTION` / `PROTECTED`** |
+| **TOCTOU & In-Use Protection** | ❌ | ❌ | ❌ | ✅ **Pre-delete revalidation, lock & active-venv guards** |
+| **Transactional Cleanup & History** | ❌ | ❌ | ❌ | ✅ **`PARTIAL_SUCCESS` status + `devsweep history`** |
+| **4-Tab Universal TUI (`--all`)** | Single list | ❌ | ❌ | ✅ **Projects • Global/AI • Docker • Ollama + Inspector** |
+| **42+ Stacks + `[[custom_rules]]`** | Profiles | ~15 | ❌ | ✅ **42+ built-in + custom TOML rules with risk tiers** |
 | **Granular AI/LLM Cleanup** | ❌ | ❌ | ❌ | ✅ **`ollama rm` per-model + HF Hub per-repo** |
-| **7 Layers of Safety** | ❌ Permanent | ❌ Permanent | ⚠️ `--volumes` risk | ✅ **Trash, Active Venv, Git Guard, Dirty Guard, DB Volumes** |
-| **CI/CD & DevOps Ready** | ❌ | ❌ | Partial | ✅ **`doctor`, `check --fail`, `schema`, `md`/`csv`/`json`** |
-| **Typed Python SDK (`py.typed`)** | ❌ | ❌ | ❌ | ✅ **`import devsweep` with strict types** |
+| **CI/CD & Typed Python SDK** | ❌ | ❌ | Partial | ✅ **`doctor`, `check --fail`, `schema`, `py.typed` SDK** |
 
 ---
 
@@ -93,11 +118,31 @@ Release-synced templates live in [`packaging/`](https://github.com/vuloc080611/D
 
 ---
 
-## What's Inside v1.0
+## Core Capabilities
 
-### 1. 4-Tab Universal Interactive TUI (`devsweep tui --all`)
+### 1. 4-Tier Risk Classification (`--max-risk`)
 
-Manage your entire machine from one zero-dependency keyboard-driven dashboard:
+Not everything that can be re-downloaded is equally safe to delete. DevSweep classifies every discovered item before you decide:
+
+| Tier | Meaning | Examples |
+| :--- | :--- | :--- |
+| **`SAFE`** | Instant to regenerate, zero user data | `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.vite`, Docker build cache |
+| **`REGENERABLE`** | Reinstallable dependencies or caches that take time/bandwidth | `node_modules`, `.venv`, Rust `target`, `.gradle`, `pip`/`uv`/`npm` caches |
+| **`CAUTION`** | Potentially slow to re-download or contains build outputs / local models | `dist`, `build`, `out`, HuggingFace Hub & Ollama models, custom rules |
+| **`PROTECTED`** | Active or stateful resources excluded by default | Active virtualenv, git-tracked folders, in-use locked directories, named Docker DB volumes |
+
+```bash
+# Inspect Risk Classification Breakdown & Top 10 Space Consumers
+devsweep audit ~ --top 10
+
+# Filter scan/clean/TUI by maximum risk ceiling
+devsweep scan ~/projects --max-risk safe
+devsweep clean ~/projects --max-risk regenerable --trash -i
+```
+
+### 2. 4-Tab Universal Interactive TUI (`devsweep tui --all`)
+
+Manage your workspace from one no-extra-dependency keyboard-driven dashboard (built on Rich):
 
 ```bash
 # Single-tab project artifact TUI
@@ -107,19 +152,24 @@ devsweep tui ~/projects
 devsweep tui --all
 ```
 
-**Keyboard Controls:** `Tab` / `1`–`4` switch tabs • `↑`/`↓` (`j`/`k`) move • `Space` toggle • `a` all • `o` stale (`>30d`) • `n` none • `s` cycle sort • `t` live Trash/Permanent toggle • `/` live search • `i` inspector panel • `?` shortcuts overlay • `Enter` confirm • `q` quit.
+**Keyboard Controls:** `Tab` / `1`–`4` switch tabs • `↑`/`↓` (`j`/`k`) move • `Space` toggle • `a` all • `o` stale (`>30d`) • `n` none • `s` cycle sort • `t` live Trash/Permanent toggle • `/` live search • `i` Risk & Activity Inspector panel • `?` shortcuts overlay • `Enter` confirm • `q` quit.
 
-### 2. 7 Layers of Safety (Zero Regrets by Design)
+### 3. Hardened Safety Engine & Cleanup History
 
-1. **Active Virtualenv / Self-Protection Guard**: Automatically detects `VIRTUAL_ENV`, `CONDA_PREFIX`, and `sys.prefix` and refuses to delete the environment you are currently running inside (`--include-active-venv` to inspect).
-2. **Git-Tracked File Guard**: Never deletes `build/`, `dist/`, `out/`, `target/`, `bin/`, or `obj/` directories containing git-tracked source files (`--include-tracked` to override).
-3. **Dirty Git Repo Guard (`--skip-dirty`)**: Opt-in protection to skip artifacts inside Git repositories with uncommitted work.
-4. **Recent Work Protection (`--protect-recent 7d`)**: Shield actively edited projects from accidental sweeps.
-5. **Reversible Trash / Recycle Bin (`--trash`)**: Uses `send2trash` on Windows, macOS, and Linux so you can restore deleted artifacts anytime.
-6. **Docker Named-Volume Protection**: Excludes unattached named volumes (Postgres/MySQL/Redis DB data) by default; opt-in `--include-named-volumes` marks them `[NAMED - DATA RISK]`.
-7. **OS Tree, Symlink, NTFS Junction & Long-Path Protection**: Blocks filesystem roots/OS trees, never traverses or deletes symlinks or Windows NTFS junctions (Python 3.10–3.14), recovers read-only files, handles Windows `\\?\` paths (>260 chars), and deduplicates hardlinks (`pnpm`/`uv`).
+- **TOCTOU Pre-Delete Revalidation:** Re-checks scope containment, symlink/NTFS junction ancestor chains, live git-tracked files, and post-scan modifications right before deleting (`--allow-modified` to override).
+- **Symlink-Safe Read-Only Recovery:** Never calls `os.chmod()` on symlinks or Windows NTFS junctions during error recovery.
+- **Best-Effort In-Use Detection:** Detects active virtualenvs, Terraform/Cargo/Gradle/Next.js lockfiles, Windows file locks, and Linux `/proc/*/cwd` handles (`--force-in-use` to override).
+- **Transactional Cleanup & Atomic History:** Every cleanup run records per-item outcomes (`deleted`, `failed`, `skipped`), exact `CleanupStatus` (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILED`), and a sequential `Cleanup ID` (`YYYYMMDD-NNN`) inside a process-locked atomic `history.json`.
 
-### 3. 42+ Developer Stacks & User-Defined `[[custom_rules]]`
+```bash
+devsweep history                     # View recent cleanup transactions
+devsweep history show 20261217-001   # Inspect per-item results & Trash recovery guidance
+devsweep history --json              # Machine-readable audit log
+```
+
+See the full **Safety Verification Matrix** (mapping every protection layer to source code and automated tests) in [`SECURITY.md`](https://github.com/vuloc080611/DevSweep/blob/main/SECURITY.md).
+
+### 4. 42+ Developer Stacks & User-Defined `[[custom_rules]]`
 
 - **JS / TS / Frontend / Monorepo:** `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.astro`, `.vite`, `.angular`, `.expo`, `.nx`, `.docusaurus`, `storybook-static`, `playwright-report`, `test-results`, `.turbo`, `.parcel-cache`, `dist`, `build`, `out` (marker-verified), `coverage`
 - **Python:** `.venv`, `venv`, marker-verified `.env` virtualenvs (never touches `.env` secret files!), `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.hypothesis`
@@ -127,7 +177,7 @@ devsweep tui --all
 - **Mobile / Game / Cloud IaC:** iOS `Pods` (`Podfile`), Dart/Flutter `.dart_tool`, Godot `.godot` (`project.godot`), Terraform `.terraform`, AWS CDK `cdk.out`, AWS SAM `.aws-sam`, Serverless `.serverless`
 - **Custom Rules:** Add your own stacks (e.g. Unity `Library`, Unreal `Intermediate`) directly in `devsweep.toml` via `[[custom_rules]]`.
 
-### 4. 31 Global Caches + Granular Ollama & HuggingFace Management
+### 5. 31 Global Caches + Granular Ollama & HuggingFace Management
 
 ```bash
 # Inspect all 31 global package, IDE, browser & AI/ML caches
@@ -146,7 +196,7 @@ devsweep global hf clean --interactive --trash
 
 Covers HuggingFace Hub, PyTorch, Whisper, Ollama, Playwright, Puppeteer, Cypress, `pip`, `uv`, Poetry, Conda, Pipenv, `npm`, `pnpm` (`pnpm store prune`), `yarn`, `bun`, Cargo, Go, Gradle, NuGet, Composer, Dart/Flutter Pub, Zig, `pre-commit`, Android, VS Code `CachedData`, Cursor `CachedData`, JetBrains, and macOS Xcode `DerivedData`, CocoaPods, and SwiftPM.
 
-### 5. DevOps, CI/CD, Multi-Format Reports & Schemas
+### 6. DevOps, CI/CD, Multi-Format Reports & Schemas
 
 ```bash
 # Environment & safety diagnostics
@@ -170,7 +220,7 @@ devsweep schema --target config --output devsweep.schema.json
 devsweep schema --target scan
 ```
 
-All JSON outputs include `"schema_version": "1.0"` for stable downstream integrations.
+All JSON outputs include `"schema_version": "1.1"` for stable downstream integrations (with `devsweep schema --target history` added in v1.1).
 
 ---
 
@@ -183,6 +233,7 @@ All JSON outputs include `"schema_version": "1.0"` for stable downstream integra
 | `2` | CLI usage / invalid flag combination (`ExitCode.USAGE_ERROR`) |
 | `3` | Invalid `devsweep.toml` syntax or schema (`ExitCode.CONFIG_ERROR`) |
 | `4` | External tool unavailable — e.g. Ollama unreachable (`ExitCode.EXTERNAL_TOOL_ERROR`) |
+| `5` | Partial cleanup failure — some items deleted, others failed (`ExitCode.PARTIAL_SUCCESS`) |
 | `10` | Disk budget exceeded in `devsweep check --fail` (`ExitCode.THRESHOLD_EXCEEDED`) |
 
 ---
@@ -194,12 +245,14 @@ Save workspace or global defaults in `./devsweep.toml` or `~/.config/devsweep/co
 ```toml
 [clean]
 trash = true
+max_risk = "regenerable"
 
 [scan]
 older_than = "30d"
 protect_recent = "7d"
 min_size = "10MB"
 max_size = "5GB"
+max_risk = "caution"
 sort = "size"
 strict_markers = false
 include_tracked = false
@@ -215,6 +268,7 @@ include_named_volumes = false
 name = "unity"
 dirs = ["Library", "Temp"]
 markers = ["ProjectSettings"]
+risk = "regenerable"
 ```
 
 ---

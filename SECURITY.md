@@ -6,19 +6,30 @@ Because **DevSweep** inspects and removes local filesystem directories, global c
 
 | Version | Supported |
 | :--- | :---: |
-| `1.0.x` | ✅ Active support |
-| `0.6.x` | ⚠️ Security fixes only |
-| `< 0.6` | ❌ Upgrade to `1.0.x` |
+| `1.1.x` | ✅ Active support |
+| `1.0.x` | ⚠️ Security fixes only |
+| `< 1.0` | ❌ Upgrade to `1.1.x` |
 
-## 7 Layers of Safety
+## Safety Architecture & Verification Matrix
 
-1. **Active Virtualenv / Self-Protection Guard:** Detects `VIRTUAL_ENV`, `CONDA_PREFIX`, and `sys.prefix` and blocks scanning/deleting the currently active environment by default.
-2. **Git-Tracked File Guard:** Automatically skips `build/`, `dist/`, `out/`, `target/`, `coverage/`, `bin/`, and `obj/` folders containing git-tracked source files unless explicitly overridden with `--include-tracked`.
-3. **Dirty Git Repository Guard (`--skip-dirty`) & Recent Work Shield (`--protect-recent`):** Prevents cleaning artifacts inside repositories with uncommitted changes or recently touched projects.
-4. **Reversible Trash / Recycle Bin (`--trash`):** Uses native OS Recycle Bin / Trash via `send2trash` so accidental cleanups can be recovered.
-5. **Protected Path & Scope Containment:** Refuses to delete filesystem roots, `$HOME`, OS system directories, or paths outside explicitly targeted root directories across Windows, macOS, and Linux.
-6. **Symlink, NTFS Junction & Secret Protection:** Never follows or deletes symlinks or Windows NTFS junctions (Python 3.10–3.14); only treats `.env` as a virtualenv when explicit Python virtualenv markers (`pyvenv.cfg`, `Scripts/python.exe`, `bin/activate`) are present — `.env` secret files are never matched.
-7. **Non-Destructive Docker & Ollama Operations:** Protects unattached named Docker volumes (database storage) by default, never invokes `--force` on Docker images/containers, and removes Ollama models strictly through `ollama rm <model>` rather than deleting raw blob files.
+Every destructive path in DevSweep is guarded by explicit invariants and backed by automated tests across Windows, macOS, and Linux (Python 3.10–3.13), including Hypothesis property-based filesystem tests.
+
+| Protection Layer | Threat Mitigated | Implementation | Automated Tests |
+| :--- | :--- | :--- | :--- |
+| **4-Tier Risk Classification** | Treating slow-to-rebuild models or build outputs as trivial cache | `devsweep/risk.py` (`classify_risk`, `filter_by_max_risk`) | `tests/test_v1_1_reliability.py`, `tests/test_property_filesystem.py` |
+| **Protected OS Paths & Scope Containment** | Deleting filesystem roots, `$HOME`, OS trees, or paths outside target root | `devsweep/cleaner.py` (`is_protected_path`, `validate_deletion_target`) | `tests/test_cleaner.py`, `tests/test_property_filesystem.py` |
+| **Symlink & Windows NTFS Junction Guard** | Traversing or deleting targets outside workspace via symlinks/reparse points (Python 3.10–3.14) | `devsweep/utils.py` (`is_path_junction`), `devsweep/cleaner.py` (`_find_symlink_or_junction_in_ancestors`) | `tests/test_cleaner.py`, `tests/test_v04_features.py` |
+| **Symlink-Safe Read-Only Recovery** | `os.chmod` following a symlink to weaken permissions on files outside workspace | `devsweep/utils.py` (`_handle_readonly_retry`) | `tests/test_v1_1_reliability.py` |
+| **TOCTOU Pre-Delete Revalidation** | Symlink ancestor swap, newly git-tracked files, or post-scan modifications between scan and delete | `devsweep/cleaner.py` (`delete_folders`, `validate_deletion_target`) | `tests/test_v1_1_reliability.py` |
+| **Active Virtualenv / Self-Protection Guard** | Deleting the active `VIRTUAL_ENV`, `CONDA_PREFIX`, or `sys.prefix` running DevSweep | `devsweep/utils.py` (`is_active_virtualenv`), `devsweep/scanner.py`, `devsweep/cleaner.py` | `tests/test_v1_0_features.py` |
+| **In-Use Directory Detection (Best-Effort)** | Interrupting running builds/processes holding active locks (`.terraform.tfstate.lock.info`, `.cargo-lock`, Gradle/Next locks, Windows lock probe, Linux `/proc/*/cwd`) | `devsweep/activity.py` (`detect_directory_in_use`) | `tests/test_v1_1_reliability.py` |
+| **Git-Tracked & Dirty Repo Guards** | Wiping committed `build/`/`dist/`/`out/`/`target/` assets or uncommitted workspace state | `devsweep/utils.py` (`has_git_tracked_files`, `is_git_repo_dirty`), `devsweep/scanner.py`, `devsweep/cleaner.py` | `tests/test_v04_features.py`, `tests/test_v1_0_features.py`, `tests/test_v1_1_reliability.py` |
+| **`.env` Secret File Protection** | Mistaking `.env` dotenv secrets for a Python virtualenv directory | `devsweep/scanner.py` (`is_valid_python_venv`) | `tests/test_scanner.py`, `tests/test_property_filesystem.py` |
+| **Reversible Trash / Recycle Bin** | Permanent accidental deletion (`--trash` via native `send2trash`) | `devsweep/cleaner.py` (`delete_folders`) | `tests/test_v04_features.py`, `tests/test_v1_1_reliability.py` |
+| **Non-Destructive Docker & Ollama Ops** | Deleting unattached named database volumes or corrupting Ollama blob stores | `devsweep/docker_cleaner.py`, `devsweep/ollama_manager.py` (`ollama rm`) | `tests/test_docker.py`, `tests/test_v04_features.py`, `tests/test_v1_0_features.py` |
+| **Transactional & Atomic Locked History** | Misreporting partial failures or corrupting `history.json` under concurrent runs | `devsweep/history.py` (`_history_file_lock`, atomic `os.replace`), `devsweep/cleaner.py` (`CleanupStatus`) | `tests/test_v1_1_reliability.py` |
+
+> **Transparency on In-Use Detection:** OS-level process detection is intentionally zero-dependency and best-effort (active virtualenv, known build lockfiles, Windows lock probe, and Linux `/proc/*/cwd`). It cannot detect every open file handle across all OS permission boundaries; always combine it with `--dry-run` or `--trash` on active workspaces.
 
 ## Reporting a Vulnerability
 

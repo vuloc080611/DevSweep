@@ -1,5 +1,6 @@
 # Development & testing dependencies for DevSweep
 pytest>=8.0.0
 pytest-cov>=5.0.0
+hypothesis>=6.100.0
 ruff>=0.6.0
 mypy>=1.11.0

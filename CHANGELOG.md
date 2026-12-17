@@ -4,6 +4,34 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-17
+
+### Added
+- **Unified 4-Tier Risk Classification Engine (`devsweep/risk.py`)**: Every project artifact, global cache, AI/LLM model, and Docker resource is classified into **`SAFE`**, **`REGENERABLE`**, **`CAUTION`**, or **`PROTECTED`** with a human-readable explanation and recommended action.
+  - Added `--max-risk safe|regenerable|caution` filtering across `devsweep scan`, `devsweep clean`, `devsweep tui`, and `devsweep.toml` (`[scan]` / `[clean]`), plus optional `risk` field on `[[custom_rules]]`.
+- **Transactional Cleanup Engine & Standardized Partial-Failure Exit Code**:
+  - Per-item `CleanupItemRecord` tracking (`path`, `size_bytes`, `action`, `outcome`, `risk_level`, `error`, `timestamp`) and explicit `CleanupStatus` (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILED`, `NOTHING_TO_CLEAN`, `DRY_RUN`).
+  - Added `ExitCode.PARTIAL_SUCCESS = 5` so scripts and CI pipelines never confuse partial cleanup failures with full success.
+- **Audit-Grade Cleanup History (`devsweep history` & `devsweep history show <id>`)**:
+  - New `devsweep/history.py` with cross-process file locking (`msvcrt` on Windows, `fcntl` on POSIX), in-process thread lock, crash-safe atomic writes (`tempfile` + `fsync` + `os.replace`), sequential IDs (`YYYYMMDD-NNN`), `--json` output, and transparent Trash recovery hints.
+- **Best-Effort In-Use Directory Detection (`devsweep/activity.py`)**:
+  - Detects active virtualenvs, Terraform/Cargo/Gradle/Next.js lockfiles, Windows locked files (`msvcrt.locking`), and Linux `/proc/*/cwd` handles before deletion (`--force-in-use` to override).
+- **TOCTOU Pre-Delete Revalidation**:
+  - Re-verifies target scope, symlink/NTFS junction ancestor chains, live git-tracked status, and post-scan directory modification timestamps immediately before deletion (`--allow-modified` to override).
+- **Upgraded Disk Audit (`devsweep audit`) & TUI Inspector**:
+  - `devsweep audit` now displays a **Risk Classification Breakdown** and **Top-N Space Consumers** (`--top N`) alongside category shares and disk capacity (`--json` includes `risk_breakdown` and `top_consumers`).
+  - Both single-tab and 4-tab TUI Inspector panels (`i`) now display `Classification`, `Activity`, `Reason`, and `Recommended Action`.
+- **Schema & SDK v1.1**:
+  - Bumped `SCHEMA_VERSION` to `"1.1"` with additive fields and added `devsweep schema --target history`.
+  - Exported `RiskLevel`, `RiskAssessment`, `CleanupStatus`, `CleanupItemRecord`, `classify_risk`, `filter_by_max_risk`, `detect_directory_in_use`, `load_history`, and `get_history_entry` from `devsweep`.
+- **Property-Based & Reliability Test Suite**:
+  - Added `tests/test_v1_1_reliability.py` and Hypothesis-powered `tests/test_property_filesystem.py` validating Unicode paths, canary/secret survival, TOCTOU guards, concurrent atomic history writes, and risk invariants.
+- **Public Safety Verification Matrix**: Added an explicit protection-to-test verification table in `SECURITY.md`.
+
+### Fixed
+- **Symlink-Safe Read-Only Retry (`devsweep/utils.py`)**: `_handle_readonly_retry()` now refuses to run `os.chmod()` on symlinks or Windows NTFS junctions, eliminating a potential permission-change vector during `shutil.rmtree` error handling.
+- **Documentation & Metadata Honesty**: Updated `pyproject.toml` classifier to `Development Status :: 4 - Beta`, clarified the Rich TUI as *no-extra-dependency*, and replaced unverified marketing claims in `README.md` with a concise Quick Start and evidence-backed safety documentation.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added
