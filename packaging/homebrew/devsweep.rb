@@ -3,8 +3,8 @@ class Devsweep < Formula
 
   desc "Scan and safely clean developer build artifacts, caches, and unused Docker resources"
   homepage "https://github.com/vuloc080611/DevSweep"
-  url "https://files.pythonhosted.org/packages/17/bc/e9610d04092a4c8c2f5cc1d00ddda0aa8a33feec2d42c9395b0ea772fca5/devsweep_cli-1.0.0.tar.gz"
-  sha256 "249508beaaf0e894fc3abd8448b3a9be96ce1e15b4480266b5677bb889dd4d45"
+  url "https://files.pythonhosted.org/packages/69/f3/80effb465bf48a238f6f687cda813479e7585eaab26a34dd66f4cb40449a/devsweep_cli-1.1.0.tar.gz"
+  sha256 "53ccde962842712702f860eb155d0196d18dcaf977efe390b22f27ee4752ee28"
   license "MIT"
 
   depends_on "python@3.13"
