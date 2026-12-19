@@ -35,6 +35,7 @@ from devsweep.models import (
     ScanResult,
     SweepHistoryEntry,
 )
+from devsweep.recommend import RecommendationSummary
 from devsweep.risk import (
     classify_docker_risk,
     classify_global_cache_risk,
@@ -1318,6 +1319,7 @@ def show_audit_dashboard(
     disk_total_bytes: int | None = None,
     top_n: int = 10,
     comparison: AuditComparison | None = None,
+    recommendations: RecommendationSummary | None = None,
     console: Console | None = None,
 ) -> None:
     """Render the unified DevSweep Audit X-Ray dashboard across all bloat categories."""
@@ -1451,6 +1453,111 @@ def show_audit_dashboard(
 
     if comparison is not None:
         show_audit_comparison(comparison, console=active_console)
+
+    if recommendations is not None and recommendations.recommendations:
+        show_recommendations_panel(recommendations, console=active_console)
+
+
+def show_recommendations_panel(
+    summary: RecommendationSummary,
+    console: Console | None = None,
+) -> None:
+    """Render rule-based cleanup recommendations and conservative recovery estimate."""
+    active_console = console or get_console()
+    if not summary.recommendations:
+        active_console.print(
+            Panel(
+                Text("Everything looks clean — no cleanup recommendations right now.", style="green"),
+                title="DevSweep Recommendations",
+                border_style="green",
+                box=box.ROUNDED,
+                expand=False,
+            )
+        )
+        return
+
+    table = Table(
+        title="DevSweep Cleanup Recommendations",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("#", justify="right", style="dim", no_wrap=True)
+    table.add_column("Opportunity", style="bold white", overflow="fold")
+    table.add_column("Items", justify="right", style="cyan", no_wrap=True)
+    table.add_column("Size", justify="right", style="bold green", no_wrap=True)
+    table.add_column("Risk", no_wrap=True)
+    table.add_column("Action", no_wrap=True)
+    table.add_column("Suggested Command", style="dim", overflow="fold")
+
+    for rec in summary.recommendations:
+        action_style = (
+            "bold green"
+            if rec.recommendation == "Clean"
+            else "bold yellow"
+            if rec.recommendation == "Review"
+            else "bold dark_orange"
+        )
+        table.add_row(
+            str(rec.rank),
+            rec.title,
+            str(rec.item_count),
+            format_size(rec.size_bytes),
+            Text(rec.risk_level.value.upper(), style=RISK_STYLES[rec.risk_level]),
+            Text(rec.recommendation, style=action_style),
+            rec.command,
+        )
+
+    active_console.print(table)
+    footer = Text()
+    footer.append("Recommended immediate recovery: ", style="bold")
+    footer.append(format_size(summary.recommended_recovery_bytes), style="bold green")
+    footer.append("   |   ", style="dim")
+    footer.append("Total analyzed: ", style="bold")
+    footer.append(format_size(summary.total_analyzed_bytes), style="cyan")
+    active_console.print(
+        Panel(
+            footer,
+            title="Recommendation Summary",
+            border_style="green",
+            box=box.ROUNDED,
+            expand=False,
+        )
+    )
+
+
+def _recommendations_to_dict(summary: RecommendationSummary) -> dict[str, object]:
+    return {
+        "recommended_recovery_bytes": summary.recommended_recovery_bytes,
+        "recommended_recovery_human": format_size(summary.recommended_recovery_bytes),
+        "total_analyzed_bytes": summary.total_analyzed_bytes,
+        "total_analyzed_human": format_size(summary.total_analyzed_bytes),
+        "items": [
+            {
+                "rank": rec.rank,
+                "title": rec.title,
+                "category": rec.category,
+                "item_count": rec.item_count,
+                "size_bytes": rec.size_bytes,
+                "size_human": format_size(rec.size_bytes),
+                "risk_level": rec.risk_level.value,
+                "recommendation": rec.recommendation,
+                "rationale": rec.rationale,
+                "command": rec.command,
+            }
+            for rec in summary.recommendations
+        ],
+    }
+
+
+def format_recommendations_json(summary: RecommendationSummary) -> str:
+    """Serialize rule-based cleanup recommendations into machine-readable JSON."""
+    payload: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        **_recommendations_to_dict(summary),
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def show_audit_comparison(
@@ -1746,6 +1853,7 @@ def format_audit_json(
     disk_total_bytes: int | None = None,
     top_n: int = 10,
     comparison: AuditComparison | None = None,
+    recommendations: RecommendationSummary | None = None,
 ) -> str:
     """Serialize unified audit dashboard into machine-readable JSON."""
     proj_bytes = sum(i.size_bytes for i in project_items)
@@ -1800,6 +1908,8 @@ def format_audit_json(
                 for d in comparison.stacks
             ],
         }
+    if recommendations is not None:
+        payload["recommendations"] = _recommendations_to_dict(recommendations)
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 

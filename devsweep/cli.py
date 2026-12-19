@@ -57,6 +57,7 @@ from devsweep.display import (
     format_history_entry_json,
     format_history_json,
     format_ollama_models_json,
+    format_recommendations_json,
     format_scan_results_json,
     format_stats_json,
     get_console,
@@ -84,6 +85,7 @@ from devsweep.display import (
     show_history_table,
     show_ollama_models,
     show_protected_named_volumes_notice,
+    show_recommendations_panel,
     show_scan_results,
     show_skipped_active_venv_notice,
     show_skipped_dirty_notice,
@@ -109,6 +111,7 @@ from devsweep.history import (
     summarize_history,
 )
 from devsweep.models import CleanupStatus, ScanResult
+from devsweep.recommend import build_cleanup_recommendations
 from devsweep.reports import (
     format_audit_csv,
     format_audit_markdown,
@@ -1832,6 +1835,12 @@ def audit(
     if not no_save:
         record_audit_snapshot(snapshot)
 
+    recommendations = build_cleanup_recommendations(
+        project_items=outcome.results,
+        global_items=global_items,
+        docker_items=docker_items,
+    )
+
     if fmt != "table":
         if fmt == "json":
             payload = format_audit_json(
@@ -1843,6 +1852,7 @@ def audit(
                 disk_total_bytes=disk_total,
                 top_n=top,
                 comparison=comparison,
+                recommendations=recommendations,
             )
         elif fmt == "md":
             payload = format_audit_markdown(
@@ -1871,8 +1881,79 @@ def audit(
         disk_total_bytes=disk_total,
         top_n=top,
         comparison=comparison,
+        recommendations=recommendations,
         console=active_console,
     )
+
+
+@app.command(
+    epilog="Examples:\n\n  devsweep recommend .\n\n  devsweep recommend ~ --stale-days 14 --json",
+)
+def recommend(
+    ctx: typer.Context,
+    paths: Annotated[
+        list[Path] | None,
+        typer.Argument(help="Workspace path(s) to analyze for cleanup recommendations."),
+    ] = None,
+    max_depth: Annotated[
+        int | None,
+        typer.Option("--max-depth", "-d", min=0, help="Maximum directory depth for workspace scan."),
+    ] = None,
+    stale_days: Annotated[
+        int,
+        typer.Option(
+            "--stale-days",
+            min=1,
+            help="Age threshold in days before regenerable dependencies are recommended to clean.",
+        ),
+    ] = 30,
+    limit: Annotated[
+        int,
+        typer.Option("--limit", "-n", min=1, help="Maximum number of recommendations to display."),
+    ] = 8,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Emit cleanup recommendations as machine-readable JSON."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Generate transparent, rule-based cleanup recommendations across projects, caches, and Docker."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    outcome = _run_scan(
+        paths=paths,
+        max_depth=max_depth,
+        exclude=None,
+        ignore_file=None,
+        console=active_console,
+        quiet=True,
+    )
+
+    if json_output:
+        global_items = scan_global_caches()
+        docker_ok, _ = check_docker_available()
+        docker_items = scan_docker_resources() if docker_ok else []
+    else:
+        with scanning_spinner(
+            active_console, message="Analyzing workspace, global caches, and Docker for recommendations..."
+        ):
+            global_items = scan_global_caches()
+            docker_ok, _ = check_docker_available()
+            docker_items = scan_docker_resources() if docker_ok else []
+
+    summary = build_cleanup_recommendations(
+        project_items=outcome.results,
+        global_items=global_items,
+        docker_items=docker_items,
+        stale_days=stale_days,
+        limit=limit,
+    )
+    if json_output:
+        active_console.print(format_recommendations_json(summary), markup=False, highlight=False)
+        return
+    show_recommendations_panel(summary, console=active_console)
 
 
 @app.command(
