@@ -15,6 +15,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from devsweep.audit_history import AuditComparison, format_signed_delta
 from devsweep.doctor import DoctorCheck
 from devsweep.history import get_trash_restore_hint
 from devsweep.models import (
@@ -1315,6 +1316,8 @@ def show_audit_dashboard(
     docker_available: bool,
     disk_free_bytes: int | None = None,
     disk_total_bytes: int | None = None,
+    top_n: int = 10,
+    comparison: AuditComparison | None = None,
     console: Console | None = None,
 ) -> None:
     """Render the unified DevSweep Audit X-Ray dashboard across all bloat categories."""
@@ -1397,7 +1400,7 @@ def show_audit_dashboard(
         project_items=project_items,
         global_items=global_items,
         docker_items=docker_items,
-        top_n=10,
+        top_n=top_n,
     )
     if risk_entries:
         risk_breakdown = summarize_risk_breakdown(risk_entries)
@@ -1445,6 +1448,67 @@ def show_audit_dashboard(
                 Text(str(entry["recommended_action"])),
             )
         active_console.print(top_table)
+
+    if comparison is not None:
+        show_audit_comparison(comparison, console=active_console)
+
+
+def show_audit_comparison(
+    comparison: AuditComparison,
+    console: Console | None = None,
+) -> None:
+    """Render a Rich table comparing current audit disk usage against the previous snapshot."""
+    active_console = console or get_console()
+    rows = comparison.stacks if comparison.stacks else comparison.categories
+    table = Table(
+        title=f"Disk Usage Comparison (vs {comparison.previous_timestamp[:19].replace('T', ' ')} UTC)",
+        box=box.ROUNDED,
+        header_style="bold white",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Category", style="bold white")
+    table.add_column("Previous", justify="right", style="dim", no_wrap=True)
+    table.add_column("Current", justify="right", style="cyan", no_wrap=True)
+    table.add_column("Change", justify="right", no_wrap=True)
+
+    for diff in rows:
+        delta_style = (
+            "bold red"
+            if diff.delta_bytes > 0
+            else "bold green"
+            if diff.delta_bytes < 0
+            else "dim"
+        )
+        table.add_row(
+            diff.category,
+            format_size(diff.previous_bytes),
+            format_size(diff.current_bytes),
+            Text(format_signed_delta(diff.delta_bytes), style=delta_style),
+        )
+
+    total_style = (
+        "bold red"
+        if comparison.total_delta_bytes > 0
+        else "bold green"
+        if comparison.total_delta_bytes < 0
+        else "dim"
+    )
+    table.add_section()
+    table.add_row(
+        Text("Total Reclaimable", style="bold"),
+        format_size(comparison.total_previous_bytes),
+        format_size(comparison.total_current_bytes),
+        Text(format_signed_delta(comparison.total_delta_bytes), style=total_style),
+    )
+    active_console.print(table)
+    if comparison.fastest_growing:
+        active_console.print(
+            Text.assemble(
+                ("Fastest growing: ", "bold"),
+                (comparison.fastest_growing, "bold yellow"),
+            )
+        )
 
 
 def _collect_audit_insights(
@@ -1681,6 +1745,7 @@ def format_audit_json(
     disk_free_bytes: int | None = None,
     disk_total_bytes: int | None = None,
     top_n: int = 10,
+    comparison: AuditComparison | None = None,
 ) -> str:
     """Serialize unified audit dashboard into machine-readable JSON."""
     proj_bytes = sum(i.size_bytes for i in project_items)
@@ -1714,6 +1779,27 @@ def format_audit_json(
         "risk_breakdown": risk_breakdown,
         "top_consumers": top_consumers,
     }
+    if comparison is not None:
+        payload["comparison"] = {
+            "previous_timestamp": comparison.previous_timestamp,
+            "current_timestamp": comparison.current_timestamp,
+            "total_previous_bytes": comparison.total_previous_bytes,
+            "total_current_bytes": comparison.total_current_bytes,
+            "total_delta_bytes": comparison.total_delta_bytes,
+            "total_delta_human": format_signed_delta(comparison.total_delta_bytes),
+            "fastest_growing": comparison.fastest_growing,
+            "stacks": [
+                {
+                    "category": d.category,
+                    "previous_bytes": d.previous_bytes,
+                    "current_bytes": d.current_bytes,
+                    "delta_bytes": d.delta_bytes,
+                    "delta_human": format_signed_delta(d.delta_bytes),
+                    "status": d.status,
+                }
+                for d in comparison.stacks
+            ],
+        }
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 

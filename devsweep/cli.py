@@ -13,6 +13,13 @@ from rich.console import Console
 from rich.text import Text
 
 from devsweep import __version__
+from devsweep.audit_history import (
+    AuditComparison,
+    build_audit_snapshot,
+    compare_audit_snapshots,
+    load_audit_snapshots,
+    record_audit_snapshot,
+)
 from devsweep.caches import (
     check_ollama_available,
     clean_global_caches,
@@ -1733,6 +1740,18 @@ def audit(
         int,
         typer.Option("--top", min=1, help="Number of largest space consumers to display."),
     ] = 10,
+    compare: Annotated[
+        bool,
+        typer.Option(
+            "--compare",
+            "-c",
+            help="Compare current audit disk usage against the previous recorded audit snapshot.",
+        ),
+    ] = False,
+    no_save: Annotated[
+        bool,
+        typer.Option("--no-save", help="Do not record this audit snapshot to audit history."),
+    ] = False,
     json_output: Annotated[
         bool,
         typer.Option("--json", help="Emit audit summary as machine-readable JSON."),
@@ -1790,6 +1809,29 @@ def audit(
     except OSError:
         pass
 
+    snapshot = build_audit_snapshot(
+        roots=outcome.expanded_roots,
+        project_items=outcome.results,
+        global_items=global_items,
+        docker_items=docker_items,
+        disk_free_bytes=disk_free,
+        disk_total_bytes=disk_total,
+    )
+    comparison: AuditComparison | None = None
+    if compare:
+        previous_snaps = load_audit_snapshots()
+        if previous_snaps:
+            comparison = compare_audit_snapshots(previous_snaps[-1], snapshot)
+        elif fmt == "table":
+            active_console.print(
+                Text(
+                    "No previous audit snapshot found yet — saving this run as baseline for future --compare.",
+                    style="dim",
+                )
+            )
+    if not no_save:
+        record_audit_snapshot(snapshot)
+
     if fmt != "table":
         if fmt == "json":
             payload = format_audit_json(
@@ -1800,6 +1842,7 @@ def audit(
                 disk_free_bytes=disk_free,
                 disk_total_bytes=disk_total,
                 top_n=top,
+                comparison=comparison,
             )
         elif fmt == "md":
             payload = format_audit_markdown(
@@ -1826,6 +1869,8 @@ def audit(
         docker_available=docker_ok,
         disk_free_bytes=disk_free,
         disk_total_bytes=disk_total,
+        top_n=top,
+        comparison=comparison,
         console=active_console,
     )
 
