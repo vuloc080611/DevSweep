@@ -1406,7 +1406,7 @@ def show_audit_dashboard(
         if protected_bytes > 0:
             summary.append("Protected data:    ", style="bold")
             summary.append(f"{format_size(protected_bytes)}\n", style="bold red")
-        summary.append("Estimated free:    ", style="bold")
+        summary.append("Estimated free (after sweep): ", style="bold")
         summary.append(f"{format_size(after_free)}", style="bold green")
         summary.append(f" / {format_size(disk_total_bytes)}", style="dim")
     else:

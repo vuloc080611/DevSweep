@@ -1951,7 +1951,7 @@ def recommend(
         limit=limit,
     )
     if json_output:
-        active_console.print(format_recommendations_json(summary), markup=False, highlight=False)
+        _emit_report_payload(format_recommendations_json(summary), None, active_console)
         return
     show_recommendations_panel(summary, console=active_console)
 
