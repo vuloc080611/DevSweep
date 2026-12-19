@@ -6,6 +6,15 @@ Public Python SDK exports for programmatic automation and scripting.
 __version__ = "1.1.0"
 
 from devsweep.activity import detect_directory_in_use
+from devsweep.audit_history import (
+    AuditCategoryDiff,
+    AuditComparison,
+    AuditSnapshot,
+    build_audit_snapshot,
+    compare_audit_snapshots,
+    load_audit_snapshots,
+    record_audit_snapshot,
+)
 from devsweep.caches import (
     clean_global_caches,
     clean_huggingface_repos,
@@ -33,12 +42,21 @@ from devsweep.models import (
     RiskLevel,
     ScanResult,
 )
+from devsweep.recommend import (
+    CleanupRecommendation,
+    RecommendationSummary,
+    build_cleanup_recommendations,
+)
 from devsweep.risk import classify_risk, filter_by_max_risk
 from devsweep.scanner import scan_directory, scan_paths
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AuditCategoryDiff",
+    "AuditComparison",
+    "AuditSnapshot",
     "CleanupItemRecord",
+    "CleanupRecommendation",
     "CleanupStatus",
     "ConfigValidationError",
     "CustomRule",
@@ -50,21 +68,27 @@ __all__ = [
     "GlobalCacheItem",
     "HuggingFaceRepoItem",
     "OllamaModel",
+    "RecommendationSummary",
     "RiskAssessment",
     "RiskLevel",
     "ScanResult",
     "__version__",
+    "build_audit_snapshot",
+    "build_cleanup_recommendations",
     "classify_risk",
     "clean_docker_resources",
     "clean_global_caches",
     "clean_huggingface_repos",
+    "compare_audit_snapshots",
     "delete_folders",
     "detect_directory_in_use",
     "filter_by_max_risk",
     "get_history_entry",
     "list_ollama_models",
+    "load_audit_snapshots",
     "load_config",
     "load_history",
+    "record_audit_snapshot",
     "remove_ollama_models",
     "scan_directory",
     "scan_docker_resources",

@@ -1377,35 +1377,56 @@ def show_audit_dashboard(
 
     active_console.print(table)
 
-    summary = Text()
-    summary.append("Total reclaimable: ", style="bold")
-    summary.append(f"{format_size(total_bytes)}\n", style="bold green")
-    if disk_free_bytes is not None and disk_total_bytes is not None and disk_total_bytes > 0:
-        after_free = disk_free_bytes + total_bytes
-        summary.append("Disk free now:     ", style="bold")
-        summary.append(f"{format_size(disk_free_bytes)}", style="yellow")
-        summary.append("  ->  after sweep: ", style="dim")
-        summary.append(f"{format_size(after_free)}", style="bold green")
-        summary.append(f" / {format_size(disk_total_bytes)}", style="dim")
-
-    active_console.print(
-        Panel(
-            summary,
-            title="Audit Summary",
-            border_style="cyan",
-            box=box.ROUNDED,
-            expand=False,
-        )
-    )
-
     risk_entries, top_consumers = _collect_audit_insights(
         project_items=project_items,
         global_items=global_items,
         docker_items=docker_items,
         top_n=top_n,
     )
+    risk_breakdown = summarize_risk_breakdown(risk_entries) if risk_entries else {}
+    protected_bytes = (
+        int(risk_breakdown[RiskLevel.PROTECTED.value]["size_bytes"])
+        if RiskLevel.PROTECTED.value in risk_breakdown
+        else 0
+    )
+
+    summary = Text()
+    if disk_free_bytes is not None and disk_total_bytes is not None and disk_total_bytes > 0:
+        disk_used = max(0, disk_total_bytes - disk_free_bytes)
+        used_pct = (disk_used / disk_total_bytes) * 100.0
+        after_free = min(disk_total_bytes, disk_free_bytes + total_bytes)
+        summary.append("Total capacity:    ", style="bold")
+        summary.append(f"{format_size(disk_total_bytes)}\n", style="white")
+        summary.append("Disk used:         ", style="bold")
+        summary.append(f"{format_size(disk_used)} ({used_pct:.1f}%)\n", style="cyan")
+        summary.append("Disk free now:     ", style="bold")
+        summary.append(f"{format_size(disk_free_bytes)}\n", style="yellow")
+        summary.append("Potential cleanup: ", style="bold")
+        summary.append(f"{format_size(total_bytes)}\n", style="bold green")
+        if protected_bytes > 0:
+            summary.append("Protected data:    ", style="bold")
+            summary.append(f"{format_size(protected_bytes)}\n", style="bold red")
+        summary.append("Estimated free:    ", style="bold")
+        summary.append(f"{format_size(after_free)}", style="bold green")
+        summary.append(f" / {format_size(disk_total_bytes)}", style="dim")
+    else:
+        summary.append("Total reclaimable: ", style="bold")
+        summary.append(format_size(total_bytes), style="bold green")
+        if protected_bytes > 0:
+            summary.append("\nProtected data:    ", style="bold")
+            summary.append(format_size(protected_bytes), style="bold red")
+
+    active_console.print(
+        Panel(
+            summary,
+            title="Disk Health Overview",
+            border_style="cyan",
+            box=box.ROUNDED,
+            expand=False,
+        )
+    )
+
     if risk_entries:
-        risk_breakdown = summarize_risk_breakdown(risk_entries)
         risk_lines = Text()
         for idx, level in enumerate(RiskLevel):
             bucket = risk_breakdown[level.value]
@@ -1868,13 +1889,27 @@ def format_audit_json(
         top_n=top_n,
     )
     risk_breakdown = summarize_risk_breakdown(risk_entries)
+    protected_bytes = int(risk_breakdown[RiskLevel.PROTECTED.value]["size_bytes"])
+    disk_used_bytes = (
+        max(0, disk_total_bytes - disk_free_bytes)
+        if disk_free_bytes is not None and disk_total_bytes is not None
+        else None
+    )
+    estimated_free_bytes = (
+        min(disk_total_bytes, disk_free_bytes + total_bytes)
+        if disk_free_bytes is not None and disk_total_bytes is not None
+        else None
+    )
 
     payload: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "total_reclaimable_bytes": total_bytes,
         "total_reclaimable_human": format_size(total_bytes),
+        "protected_bytes": protected_bytes,
+        "disk_used_bytes": disk_used_bytes,
         "disk_free_bytes": disk_free_bytes,
         "disk_total_bytes": disk_total_bytes,
+        "estimated_free_bytes": estimated_free_bytes,
         "categories": {
             "projects": {"count": len(project_items), "bytes": proj_bytes},
             "global_caches": {"count": len(global_items), "bytes": global_bytes},
