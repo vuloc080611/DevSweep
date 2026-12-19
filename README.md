@@ -16,10 +16,11 @@
 # 1. Install in an isolated environment (or try zero-install via `uvx devsweep-cli audit ~`)
 pipx install devsweep-cli
 
-# 2. Understand: inspect disk usage, risk tiers, and top space consumers
-devsweep audit ~
+# 2. Understand: inspect disk health, risk tiers, top consumers, and historical growth
+devsweep audit ~ --compare
 
-# 3. Evaluate: preview what would be cleaned (zero files deleted)
+# 3. Evaluate: get rule-based cleanup recommendations & dry-run preview (zero files deleted)
+devsweep recommend ~/projects
 devsweep clean ~/projects --dry-run
 
 # 4. Clean safely: move selected artifacts to OS Trash, then review cleanup history
@@ -132,8 +133,11 @@ Not everything that can be re-downloaded is equally safe to delete. DevSweep cla
 | **`PROTECTED`** | Active or stateful resources excluded by default | Active virtualenv, git-tracked folders, in-use locked directories, named Docker DB volumes |
 
 ```bash
-# Inspect Risk Classification Breakdown & Top 10 Space Consumers
-devsweep audit ~ --top 10
+# Inspect Disk Health Overview, Risk Breakdown, Top 10 Consumers & Historical Growth
+devsweep audit ~ --top 10 --compare
+
+# Get prioritized, rule-based cleanup recommendations (table or --json)
+devsweep recommend ~/projects --stale-days 30
 
 # Filter scan/clean/TUI by maximum risk ceiling
 devsweep scan ~/projects --max-risk safe

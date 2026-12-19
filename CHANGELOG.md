@@ -4,6 +4,13 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Historical Audit Comparison (`devsweep audit --compare`)**: Automatically records atomic audit snapshots (`~/.devsweep/audit_history.json`) and displays byte-level growth/reduction per category and stack (`Previous` → `Current` → `Change`) plus the fastest-growing stack (`--no-save` to skip recording).
+- **Rule-Based Cleanup Recommendations (`devsweep recommend`)**: Transparent, deterministic recommendation engine (`devsweep/recommend.py`) prioritizing immediate `SAFE` / stale `REGENERABLE` cleanups ahead of `CAUTION` AI/ML model caches, with conservative recovery estimates (`--stale-days`, `--limit`, `--json`, and embedded in `devsweep audit`).
+- **Expanded Disk Health Overview & Schema Target**: `devsweep audit` now reports `Total capacity`, `Disk used (%)`, `Disk free now`, `Potential cleanup`, `Protected data`, and `Estimated free (after sweep)` in both Rich and JSON outputs, and adds `devsweep schema --target recommend` plus typed SDK exports.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
