@@ -1,4 +1,4 @@
-# 🧹 DevSweep v1.1
+# 🧹 DevSweep v1.2
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
@@ -65,7 +65,7 @@ $ devsweep audit ~
 
 ## Why DevSweep?
 
-| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.1** |
+| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.2** |
 | :--- | :---: | :---: | :---: | :---: |
 | **4-Tier Risk Classification** | ❌ | ❌ | ❌ | ✅ **`SAFE` / `REGENERABLE` / `CAUTION` / `PROTECTED`** |
 | **TOCTOU & In-Use Protection** | ❌ | ❌ | ❌ | ✅ **Pre-delete revalidation, lock & active-venv guards** |
@@ -224,7 +224,7 @@ devsweep schema --target config --output devsweep.schema.json
 devsweep schema --target scan
 ```
 
-All JSON outputs include `"schema_version": "1.1"` for stable downstream integrations (with `devsweep schema --target history` added in v1.1).
+All JSON outputs include `"schema_version": "1.2"` for stable downstream integrations (with `devsweep schema --target history` and `--target recommend` included).
 
 ---
 
