@@ -1,12 +1,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Scan and safely clean developer build artifacts, caches, and unused Docker resources.",
   "homepage": "https://github.com/vuloc080611/DevSweep",
   "license": "MIT",
   "depends": "python",
-  "url": "https://files.pythonhosted.org/packages/a1/e0/021467930de742e0548a381571a926ddca6f3cda40d66da1285c6e94de3c/devsweep_cli-1.1.0-py3-none-any.whl",
-  "hash": "78bd2ac5473c2f3e5b31c37f0a4232aca2e3bdf476b4c2b84b06ff551a946197",
+  "url": "https://files.pythonhosted.org/packages/a6/e4/5588395ad44cccf6b773ffda51e7b494891f6842ca6c6f53ec6552d02dd6/devsweep_cli-1.2.0-py3-none-any.whl",
+  "hash": "8844328cd3910f8793bf3f226603342dba766b674a446a7f305fb7847b8855b7",
   "installer": {
     "script": [
       "python -m pip install --no-warn-script-location --target \"$dir\\lib\" \"$dir\\devsweep_cli-$version-py3-none-any.whl\"",
