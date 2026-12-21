@@ -1,0 +1,118 @@
+name: "DevSweep Disk Budget Check"
+description: "Audit workspace build artifacts, enforce disk budgets, and publish a Markdown summary in CI."
+author: "Vũ Lộc"
+
+branding:
+  icon: "hard-drive"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Workspace path to scan (defaults to repository root)."
+    required: false
+    default: "."
+  warn-above:
+    description: "Disk budget threshold (e.g. 500MB, 2GB, 10GB)."
+    required: false
+    default: "1GB"
+  fail-on-exceed:
+    description: "Fail the workflow step with exit code 10 if reclaimable space exceeds warn-above."
+    required: false
+    default: "false"
+  version:
+    description: "Optional devsweep-cli version to pin from PyPI (defaults to latest)."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version used to run DevSweep."
+    required: false
+    default: "3.12"
+  write-summary:
+    description: "Write a Markdown summary table to GITHUB_STEP_SUMMARY."
+    required: false
+    default: "true"
+
+outputs:
+  reclaimable-bytes:
+    description: "Total reclaimable bytes detected in the target path."
+    value: ${{ steps.check.outputs.reclaimable_bytes }}
+  reclaimable-human:
+    description: "Human-readable reclaimable size (e.g. 1.42 GB)."
+    value: ${{ steps.check.outputs.reclaimable_human }}
+  folder-count:
+    description: "Number of cleanable artifact directories found."
+    value: ${{ steps.check.outputs.folder_count }}
+  exceeded:
+    description: "Whether reclaimable space exceeded warn-above ('true' or 'false')."
+    value: ${{ steps.check.outputs.exceeded }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install DevSweep
+      shell: bash
+      env:
+        DEVSWEEP_VERSION: ${{ inputs.version }}
+      run: |
+        if [ -n "$DEVSWEEP_VERSION" ]; then
+          python -m pip install --quiet "devsweep-cli==${DEVSWEEP_VERSION}"
+        else
+          python -m pip install --quiet devsweep-cli
+        fi
+
+    - name: Run DevSweep Disk Budget Check
+      id: check
+      shell: bash
+      env:
+        TARGET_PATH: ${{ inputs.path }}
+        WARN_ABOVE: ${{ inputs.warn-above }}
+        FAIL_ON_EXCEED: ${{ inputs.fail-on-exceed }}
+        WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: |
+        set +e
+        JSON_OUT=$(devsweep check "$TARGET_PATH" --warn-above "$WARN_ABOVE" --json)
+        CHECK_RC=$?
+        set -e
+
+        python - "$JSON_OUT" <<'PY'
+        import json, os, sys
+
+        raw = sys.argv[1].strip()
+        data = json.loads(raw) if raw else {}
+        reclaimable_bytes = int(data.get("total_reclaimable_bytes", 0))
+        reclaimable_human = str(data.get("total_reclaimable_human", "0 B"))
+        folder_count = int(data.get("count", 0))
+        exceeded = bool(data.get("exceeded", False))
+        threshold_human = str(data.get("threshold_human", os.environ.get("WARN_ABOVE", "1GB")))
+
+        gh_out = os.environ.get("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as fh:
+                fh.write(f"reclaimable_bytes={reclaimable_bytes}\n")
+                fh.write(f"reclaimable_human={reclaimable_human}\n")
+                fh.write(f"folder_count={folder_count}\n")
+                fh.write(f"exceeded={'true' if exceeded else 'false'}\n")
+
+        if os.environ.get("WRITE_SUMMARY", "true").lower() == "true":
+            summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary_path:
+                status = "⚠️ Exceeded" if exceeded else "✅ Within Budget"
+                with open(summary_path, "a", encoding="utf-8") as fh:
+                    fh.write("### 🧹 DevSweep Disk Budget Report\n\n")
+                    fh.write("| Metric | Value |\n")
+                    fh.write("| :--- | :--- |\n")
+                    fh.write(f"| **Status** | {status} |\n")
+                    fh.write(f"| **Target Path** | `{os.environ.get('TARGET_PATH', '.')}` |\n")
+                    fh.write(f"| **Threshold** | `{threshold_human}` |\n")
+                    fh.write(f"| **Reclaimable Space** | `{reclaimable_human}` ({reclaimable_bytes:,} bytes) |\n")
+                    fh.write(f"| **Cleanable Folders** | `{folder_count}` |\n\n")
+
+        if exceeded and os.environ.get("FAIL_ON_EXCEED", "false").lower() == "true":
+            print(f"::error::DevSweep disk budget exceeded: {reclaimable_human} > {threshold_human}")
+            sys.exit(10)
+        PY
