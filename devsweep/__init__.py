@@ -62,7 +62,9 @@ from devsweep.recommend import (
     build_cleanup_recommendations,
 )
 from devsweep.risk import classify_risk, filter_by_max_risk
+from devsweep.rules import RuleInfo, explain_directory_rule, list_active_rules
 from devsweep.scanner import scan_directory, scan_paths
+from devsweep.schedule import generate_schedule_snippet
 
 __all__ = [
     "PLUGIN_ENTRY_POINT_GROUP",
@@ -96,6 +98,7 @@ __all__ = [
     "RecommendationSummary",
     "RiskAssessment",
     "RiskLevel",
+    "RuleInfo",
     "ScanResult",
     "__version__",
     "build_audit_snapshot",
@@ -108,8 +111,11 @@ __all__ = [
     "create_default_registry",
     "delete_folders",
     "detect_directory_in_use",
+    "explain_directory_rule",
     "filter_by_max_risk",
+    "generate_schedule_snippet",
     "get_history_entry",
+    "list_active_rules",
     "list_ollama_models",
     "load_audit_snapshots",
     "load_config",

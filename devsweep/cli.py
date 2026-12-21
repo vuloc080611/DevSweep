@@ -110,7 +110,8 @@ from devsweep.history import (
     reset_history,
     summarize_history,
 )
-from devsweep.models import CleanupStatus, ScanResult
+from devsweep.models import SCHEMA_VERSION, CleanupStatus, ScanResult
+from devsweep.providers import create_default_registry
 from devsweep.recommend import build_cleanup_recommendations
 from devsweep.reports import (
     format_audit_csv,
@@ -124,6 +125,7 @@ from devsweep.reports import (
     normalize_export_format,
 )
 from devsweep.risk import filter_by_max_risk, parse_risk_level
+from devsweep.rules import explain_directory_rule, list_active_rules
 from devsweep.scanner import (
     expand_scan_roots,
     filter_by_max_size,
@@ -134,6 +136,7 @@ from devsweep.scanner import (
     parse_folder_types,
     scan_paths,
 )
+from devsweep.schedule import generate_schedule_snippet
 from devsweep.schema import VALID_SCHEMA_TARGETS, get_json_schema
 from devsweep.tui import is_interactive_tty, run_tui_selector, run_universal_tui
 from devsweep.utils import format_size, parse_duration, parse_size, resolve_user_path
@@ -2598,6 +2601,219 @@ def config_init(
         raise typer.Exit(code=1) from exc
 
     active_console.print(Text(f"Created DevSweep config at {written}", style="bold green"))
+
+
+@app.command("rules")
+def rules_cmd(
+    ctx: typer.Context,
+    explain: Annotated[
+        str | None,
+        typer.Option(
+            "--explain",
+            "-e",
+            help="Explain which rule matches a specific directory name (e.g. node_modules, dist, .env).",
+        ),
+    ] = None,
+    custom_only: Annotated[
+        bool,
+        typer.Option("--custom-only", help="Show only user-defined [[custom_rules]] from devsweep.toml."),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output active rules as JSON."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Inspect active built-in & custom detection rules and explain why a directory matches."""
+    import json
+
+    from rich.table import Table
+
+    active_console = _resolve_console(ctx, no_color=no_color)
+    cfg = load_config()
+
+    if explain is not None:
+        matched = explain_directory_rule(explain, custom_rules=cfg.custom_rules)
+        if json_output:
+            payload: dict[str, object] = {
+                "schema_version": SCHEMA_VERSION,
+                "query": explain,
+                "matched": matched is not None,
+                "rule": matched.to_dict() if matched is not None else None,
+            }
+            _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+            return
+        if matched is None:
+            active_console.print(
+                Text(
+                    f"No active rule matches directory {explain!r}. "
+                    "Add a [[custom_rules]] entry in devsweep.toml to track it.",
+                    style="yellow",
+                )
+            )
+            return
+        markers_str = ", ".join(matched.markers) if matched.markers else "none"
+        lines = [
+            f"Directory:       {explain}",
+            f"Rule:            {matched.name} ({matched.source})",
+            f"Risk Tier:       {matched.risk_level.value.upper()}",
+            f"Reason:          {matched.risk_reason}",
+            f"Markers:         {markers_str} ({'required' if matched.marker_required else 'optional'})",
+            f"Git Tracked Guard: {'yes' if matched.git_guarded else 'standard'}",
+        ]
+        active_console.print("\n".join(lines))
+        return
+
+    rules = list_active_rules(custom_rules=cfg.custom_rules, custom_only=custom_only)
+    if json_output:
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "count": len(rules),
+            "rules": [r.to_dict() for r in rules],
+        }
+        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        return
+
+    if not rules:
+        active_console.print(
+            Text("No custom rules configured. Add [[custom_rules]] in devsweep.toml.", style="dim")
+        )
+        return
+
+    table = Table(title=f"Active DevSweep Rules ({len(rules)})", show_lines=False)
+    table.add_column("Rule", style="bold cyan")
+    table.add_column("Source", style="dim")
+    table.add_column("Risk", style="bold")
+    table.add_column("Directories")
+    table.add_column("Markers")
+    for rule in rules:
+        markers_label = ", ".join(rule.markers[:3]) if rule.markers else "-"
+        if len(rule.markers) > 3:
+            markers_label += f" (+{len(rule.markers) - 3})"
+        if rule.marker_required and rule.markers:
+            markers_label += " [req]"
+        table.add_row(
+            rule.name,
+            rule.source,
+            rule.risk_level.value.upper(),
+            ", ".join(rule.dirs),
+            markers_label,
+        )
+    active_console.print(table)
+
+
+@app.command("providers")
+def providers_cmd(
+    ctx: typer.Context,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output registered providers as JSON."),
+    ] = False,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """List built-in and entry-point plugin CleanupProviders and their availability."""
+    import json
+
+    from rich.table import Table
+
+    active_console = _resolve_console(ctx, no_color=no_color)
+    registry = create_default_registry(load_plugins=True)
+    providers = registry.list_providers()
+
+    if json_output:
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "count": len(providers),
+            "providers": [
+                {
+                    "name": p.name,
+                    "description": p.description,
+                    "available": p.is_available(),
+                }
+                for p in providers
+            ],
+        }
+        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        return
+
+    table = Table(title=f"Registered DevSweep Providers ({len(providers)})")
+    table.add_column("Provider", style="bold cyan")
+    table.add_column("Status")
+    table.add_column("Description")
+    for p in providers:
+        status = Text("available", style="green") if p.is_available() else Text("unavailable", style="dim")
+        table.add_row(p.name, status, p.description)
+    active_console.print(table)
+
+
+@app.command("schedule")
+def schedule_cmd(
+    ctx: typer.Context,
+    path: Annotated[
+        Path | None,
+        typer.Argument(help="Workspace path to audit on schedule (defaults to home directory)."),
+    ] = None,
+    cadence: Annotated[
+        str,
+        typer.Option("--cadence", "-c", help="Schedule cadence: daily or weekly."),
+    ] = "weekly",
+    platform: Annotated[
+        str,
+        typer.Option(
+            "--platform",
+            "-p",
+            help="Target scheduler: auto, windows, macos, linux, or cron.",
+        ),
+    ] = "auto",
+    warn_above: Annotated[
+        str | None,
+        typer.Option(
+            "--warn-above",
+            help="Optional disk budget threshold (e.g. 10GB) to run `devsweep check` instead of `audit`.",
+        ),
+    ] = None,
+    no_color: Annotated[
+        bool,
+        typer.Option("--no-color", help="Disable colored terminal output."),
+    ] = False,
+) -> None:
+    """Generate a safe, read-only scheduled audit snippet (never auto-deletes files)."""
+    active_console = _resolve_console(ctx, no_color=no_color)
+    cadence_norm = cadence.strip().lower()
+    platform_norm = platform.strip().lower()
+    if cadence_norm not in {"daily", "weekly"}:
+        show_error(
+            f"Unsupported cadence: {cadence!r}. Use 'daily' or 'weekly'.",
+            console=active_console,
+        )
+        raise typer.Exit(code=int(ExitCode.USAGE_ERROR))
+    if platform_norm not in {"auto", "windows", "macos", "linux", "cron"}:
+        show_error(
+            f"Unsupported platform: {platform!r}. Use auto, windows, macos, linux, or cron.",
+            console=active_console,
+        )
+        raise typer.Exit(code=int(ExitCode.USAGE_ERROR))
+
+    target = (path.expanduser() if path is not None else Path.home()).resolve()
+    resolved_platform, snippet = generate_schedule_snippet(
+        target,
+        platform=platform_norm,  # type: ignore[arg-type]
+        cadence=cadence_norm,  # type: ignore[arg-type]
+        warn_above=warn_above,
+    )
+    active_console.print(
+        Text(
+            f"Read-only DevSweep schedule ({resolved_platform}, {cadence_norm}) — never deletes files:\n",
+            style="bold cyan",
+        )
+    )
+    active_console.print(snippet)
 
 
 if __name__ == "__main__":
