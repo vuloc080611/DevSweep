@@ -3,7 +3,7 @@
 Public Python SDK exports for programmatic automation and scripting.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from devsweep.activity import detect_directory_in_use
 from devsweep.audit_history import (

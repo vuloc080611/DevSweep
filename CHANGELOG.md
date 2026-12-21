@@ -4,7 +4,7 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-21
 
 ### Added
 - **Modular Provider & Plugin Architecture (`devsweep/providers/`)**: Added `CleanupProvider` protocol, `BaseCleanupProvider`, `ProviderRegistry`, built-in adapters (`projects`, `global_caches`, `docker`, `ollama`, `huggingface`), fault-tolerant `importlib.metadata` entry-point plugin discovery (`devsweep.providers`), and the `devsweep providers [--json]` CLI command.

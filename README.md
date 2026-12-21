@@ -1,4 +1,4 @@
-# 🧹 DevSweep v1.2
+# 🧹 DevSweep v1.3
 
 [![CI](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/vuloc080611/DevSweep/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/devsweep-cli.svg)](https://pypi.org/project/devsweep-cli/)
@@ -65,7 +65,7 @@ $ devsweep audit ~
 
 ## Why DevSweep?
 
-| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.2** |
+| Capability | `npkill` | `kondo` | `docker system prune` | **DevSweep v1.3** |
 | :--- | :---: | :---: | :---: | :---: |
 | **4-Tier Risk Classification** | ❌ | ❌ | ❌ | ✅ **`SAFE` / `REGENERABLE` / `CAUTION` / `PROTECTED`** |
 | **TOCTOU & In-Use Protection** | ❌ | ❌ | ❌ | ✅ **Pre-delete revalidation, lock & active-venv guards** |
@@ -292,7 +292,7 @@ print(f"Found {len(results)} cleanable folders ({total_bytes:,} bytes)")
 
 ```yaml
 # .github/workflows/disk-budget.yml
-- uses: vuloc080611/DevSweep@main
+- uses: vuloc080611/DevSweep@v1.3.0
   with:
     path: "."
     warn-above: "2GB"
