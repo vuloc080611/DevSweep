@@ -89,11 +89,15 @@ class ProjectArtifactsProvider(BaseCleanupProvider):
             )
         summary = delete_folders([raw_item.path], dry_run=dry_run, use_trash=use_trash)
         action = "dry_run" if dry_run else ("trash" if use_trash else "permanent")
-        success = summary.failed_count == 0 and summary.skipped_count == 0
+        success = (
+            summary.failed_count == 0
+            if dry_run
+            else (summary.failed_count == 0 and summary.skipped_count == 0)
+        )
         err = (
             summary.failed[0][1]
             if summary.failed
-            else (summary.skipped[0][1] if summary.skipped else None)
+            else (None if dry_run else (summary.skipped[0][1] if summary.skipped else None))
         )
         return ProviderCleanupResult(
             target=target,
@@ -159,11 +163,15 @@ class GlobalCachesProvider(BaseCleanupProvider):
         err = (
             summary.failed[0][1]
             if summary.failed
-            else (summary.skipped[0][1] if summary.skipped else None)
+            else (None if dry_run else (summary.skipped[0][1] if summary.skipped else None))
         )
         return ProviderCleanupResult(
             target=target,
-            success=summary.failed_count == 0 and summary.skipped_count == 0,
+            success=(
+                summary.failed_count == 0
+                if dry_run
+                else (summary.failed_count == 0 and summary.skipped_count == 0)
+            ),
             freed_bytes=summary.reclaimed_bytes,
             action=action,
             error=err,
@@ -231,11 +239,15 @@ class DockerProvider(BaseCleanupProvider):
         err = (
             summary.failed[0][1]
             if summary.failed
-            else (summary.skipped[0][1] if summary.skipped else None)
+            else (None if dry_run else (summary.skipped[0][1] if summary.skipped else None))
         )
         return ProviderCleanupResult(
             target=target,
-            success=summary.failed_count == 0 and summary.skipped_count == 0,
+            success=(
+                summary.failed_count == 0
+                if dry_run
+                else (summary.failed_count == 0 and summary.skipped_count == 0)
+            ),
             freed_bytes=summary.reclaimed_bytes,
             action="dry_run" if dry_run else "command",
             error=err,
