@@ -277,9 +277,9 @@ risk = "regenerable"
 
 ---
 
-## Public Python SDK
+## Public Python SDK, Plugins & GitHub Action
 
-DevSweep ships with a PEP 561 `py.typed` marker and clean top-level exports:
+DevSweep ships with a PEP 561 `py.typed` marker, a modular `CleanupProvider` plugin architecture (`devsweep.providers` entry points), and an official composite GitHub Action (`action.yml`):
 
 ```python
 from pathlib import Path
@@ -289,6 +289,17 @@ results = devsweep.scan_paths([Path("~/projects")], skip_dirty=True)
 total_bytes = sum(item.size_bytes for item in results)
 print(f"Found {len(results)} cleanable folders ({total_bytes:,} bytes)")
 ```
+
+```yaml
+# .github/workflows/disk-budget.yml
+- uses: vuloc080611/DevSweep@main
+  with:
+    path: "."
+    warn-above: "2GB"
+    fail-on-exceed: "false"
+```
+
+See the full **[Python SDK & Plugin Guide (`docs/SDK.md`)](https://github.com/vuloc080611/DevSweep/blob/main/docs/SDK.md)** for custom providers, rule introspection (`devsweep rules`), read-only schedules (`devsweep schedule`), error handling, and exit codes.
 
 ---
 

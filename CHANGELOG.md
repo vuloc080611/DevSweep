@@ -4,6 +4,15 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Modular Provider & Plugin Architecture (`devsweep/providers/`)**: Added `CleanupProvider` protocol, `BaseCleanupProvider`, `ProviderRegistry`, built-in adapters (`projects`, `global_caches`, `docker`, `ollama`, `huggingface`), fault-tolerant `importlib.metadata` entry-point plugin discovery (`devsweep.providers`), and the `devsweep providers [--json]` CLI command.
+- **Rule Explainability (`devsweep rules`)**: Added `devsweep/rules.py` and `devsweep rules [--explain <dir>] [--custom-only] [--json]` to inspect active built-in/custom rules, markers, Git-guard status, and risk tiers.
+- **Read-Only Scheduled Audit Generator (`devsweep schedule`)**: Added `devsweep/schedule.py` and `devsweep schedule` to generate safe, non-destructive Windows Task Scheduler, macOS `launchd`, Linux `systemd` timer, and `cron` audit snippets.
+- **Official Composite GitHub Action (`action.yml`)**: Run DevSweep disk-budget checks directly in GitHub Actions with `GITHUB_STEP_SUMMARY` Markdown reports and structured outputs (`reclaimable-bytes`, `reclaimable-human`, `folder-count`, `exceeded`).
+- **Public Python SDK & Plugin Guide (`docs/SDK.md`)**: Documented scanning, risk classification, recommendations, audit history, safe cleanup, custom plugin packaging, error handling, and exit codes.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
