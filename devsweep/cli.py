@@ -115,6 +115,7 @@ from devsweep.providers import create_default_registry
 from devsweep.recommend import build_cleanup_recommendations
 from devsweep.reports import (
     format_audit_csv,
+    format_audit_html,
     format_audit_markdown,
     format_docker_results_csv,
     format_docker_results_markdown,
@@ -262,14 +263,17 @@ def _resolve_format(
     fmt: str | None,
     json_output: bool,
     console: Console,
+    *,
+    allow_html: bool = False,
 ) -> str:
     try:
-        return normalize_export_format(fmt, json_flag=json_output)
+        return normalize_export_format(fmt, json_flag=json_output, allow_html=allow_html)
     except ValueError as exc:
+        supported = "table, json, md, csv, html" if allow_html else "table, json, md, csv"
         show_error(
             str(exc),
             console=console,
-            hint="Supported formats: table, json, md, csv.",
+            hint=f"Supported formats: {supported}.",
         )
         raise typer.Exit(code=1) from exc
 
@@ -1777,12 +1781,12 @@ def audit(
 ) -> None:
     """Run a unified X-Ray audit across project artifacts, global/AI caches, and Docker."""
     active_console = _resolve_console(ctx, no_color=no_color)
-    fmt = _resolve_format(export_format, json_output, active_console)
+    fmt = _resolve_format(export_format, json_output, active_console, allow_html=True)
     if output is not None and fmt == "table":
         show_error(
-            "--output requires --json or --format (json, md, csv).",
+            "--output requires --json or --format (json, md, csv, html).",
             console=active_console,
-            hint="Pass --json or --format md alongside --output.",
+            hint="Pass --json or --format html alongside --output.",
         )
         raise typer.Exit(code=1)
     outcome = _run_scan(
@@ -1865,6 +1869,16 @@ def audit(
                 docker_available=docker_ok,
                 disk_free_bytes=disk_free,
                 disk_total_bytes=disk_total,
+            )
+        elif fmt == "html":
+            payload = format_audit_html(
+                project_items=outcome.results,
+                global_items=global_items,
+                docker_items=docker_items,
+                docker_available=docker_ok,
+                disk_free_bytes=disk_free,
+                disk_total_bytes=disk_total,
+                top_n=top,
             )
         else:
             payload = format_audit_csv(
