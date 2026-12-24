@@ -4,6 +4,12 @@ All notable changes to **DevSweep** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Self-Contained HTML Audit Report (`devsweep audit --format html --output report.html`):** Added `format_audit_html()` in `devsweep/reports.py` generating a zero-dependency light/dark HTML dashboard with Disk Health Overview, Category Breakdown bars, and Top-N Space Consumers (with strict HTML escaping).
+- **JSON Configuration Output (`devsweep config show --json`):** Emits active settings, resolved config file path, and `[[custom_rules]]` as structured JSON for scripts and CI checks.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

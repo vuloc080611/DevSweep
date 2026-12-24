@@ -210,8 +210,9 @@ devsweep doctor --json
 # Disk-budget check for CI/cron (exits with code 10 if over budget)
 devsweep check ~/projects --warn-above 5GB --fail
 
-# Multi-format report exports (table, json, md, csv)
+# Multi-format report exports (table, json, md, csv, html for audit)
 devsweep scan ~/projects --format md --output report.md
+devsweep audit ~ --format html --output audit.html
 devsweep audit ~ --format csv --output audit.csv
 devsweep docker scan --json --output docker.json
 
