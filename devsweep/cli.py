@@ -2494,15 +2494,53 @@ def history_show(
 @config_app.command("show")
 def config_show(
     ctx: typer.Context,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output active configuration as structured JSON."),
+    ] = False,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable colored terminal output."),
     ] = False,
 ) -> None:
     """Display the currently active DevSweep configuration and its source path."""
+    import json
+
     active_console = _resolve_console(ctx, no_color=no_color)
     cfg = load_config()
     source = str(cfg.source_path) if cfg.source_path is not None else "built-in defaults"
+    if json_output:
+        payload: dict[str, object] = {
+            "schema_version": SCHEMA_VERSION,
+            "source": source,
+            "source_path": str(cfg.source_path) if cfg.source_path is not None else None,
+            "trash": cfg.trash,
+            "older_than": cfg.older_than,
+            "protect_recent": cfg.protect_recent,
+            "min_size": cfg.min_size,
+            "max_size": cfg.max_size,
+            "max_risk": cfg.max_risk,
+            "sort": cfg.sort,
+            "max_depth": cfg.max_depth,
+            "strict_markers": cfg.strict_markers,
+            "include_tracked": cfg.include_tracked,
+            "include_active_venv": cfg.include_active_venv,
+            "skip_dirty": cfg.skip_dirty,
+            "include_named_volumes": cfg.include_named_volumes,
+            "exclude": list(cfg.exclude),
+            "exclude_types": list(cfg.exclude_types),
+            "custom_rules": [
+                {
+                    "name": r.name,
+                    "dirs": list(r.dirs),
+                    "markers": list(r.markers),
+                    "risk": r.risk.value,
+                }
+                for r in cfg.custom_rules
+            ],
+        }
+        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        return
     lines = [
         f"Source:                {source}",
         f"trash:                 {cfg.trash}",
