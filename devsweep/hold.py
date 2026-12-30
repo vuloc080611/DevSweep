@@ -19,6 +19,7 @@ from pathlib import Path
 from devsweep.history import _atomic_write_text, get_history_path
 from devsweep.safety import HOLD_DIR_NAME
 from devsweep.utils import is_path_junction, safe_rmtree, to_extended_path
+from devsweep.worktrees import forget
 
 HOME_HOLD_NAME = "hold"
 
@@ -35,6 +36,7 @@ class HeldItem:
     size_bytes: int
     kind: str
     state: str = MOVING
+    repository: str = ""  # set for Git worktrees
 
     @property
     def is_present(self) -> bool:
@@ -119,6 +121,7 @@ def _load(path: Path) -> Hold | None:
                 size_bytes=int(item["size_bytes"]),
                 kind=str(item["kind"]),
                 state=str(item["state"]),
+                repository=str(item.get("repository", "")),
             )
             for item in raw["items"]
         ]
@@ -179,12 +182,18 @@ def _holding_root(source: Path) -> Path:
     raise OSError(f"No writable place on the same drive as {source}. Use --trash instead.")
 
 
-def hold_item(hold: Hold, source: Path, *, size_bytes: int, kind: str) -> HeldItem:
+def hold_item(
+    hold: Hold, source: Path, *, size_bytes: int, kind: str, repository: str = ""
+) -> HeldItem:
     """Move `source` into the holding area as part of `hold`."""
     slot = _holding_root(source) / hold.hold_id / f"{len(hold.items) + 1:04d}"
     slot.mkdir(parents=True)
     item = HeldItem(
-        original=str(source), stored=str(slot / source.name), size_bytes=size_bytes, kind=kind
+        original=str(source),
+        stored=str(slot / source.name),
+        size_bytes=size_bytes,
+        kind=kind,
+        repository=repository,
     )
     hold.items.append(item)
     save_hold(hold)
@@ -277,6 +286,8 @@ def purge_holds(
         except OSError as exc:
             result.failed.append((item, str(exc)))
             continue
+        if item.repository:
+            forget(Path(item.repository), Path(item.original))
         item.state = PURGED
         save_hold(hold)
         _remove_empty_parents(stored)

@@ -28,6 +28,7 @@ from devsweep.caches import (
     scan_huggingface_repos,
 )
 from devsweep.cleaner import delete_folders
+from devsweep.cli_ai import ai_app
 from devsweep.cli_common import (
     choose_mode,
     emit_report,
@@ -219,6 +220,7 @@ app.add_typer(global_app, name="global")
 app.add_typer(config_app, name="config")
 app.add_typer(history_app, name="history")
 register_plan_commands(app)
+app.add_typer(ai_app, name="ai")
 
 
 def _resolve_format(

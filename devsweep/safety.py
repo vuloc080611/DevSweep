@@ -129,8 +129,12 @@ def iter_files(
     *,
     skip_dirs: frozenset[str] = frozenset(),
     budget: int = _ENTRY_BUDGET,
+    raise_at_limit: bool = False,
 ) -> Iterator[os.DirEntry[str]]:
-    """Yield file entries breadth-first without following links, giving up after `budget` entries."""
+    """Yield file entries breadth-first without following links, giving up after `budget` entries.
+
+    With `raise_at_limit` the caller hears about it, because "found nothing" would be a guess.
+    """
     queue = [os.fspath(root)]
     seen = 0
     while queue:
@@ -141,6 +145,8 @@ def iter_files(
                     for entry in entries:
                         seen += 1
                         if seen > budget:
+                            if raise_at_limit:
+                                raise OverflowError(budget)
                             return
                         if is_entry_link(entry):
                             continue
@@ -265,6 +271,19 @@ def git_objection(folder: Path, git_root: Path | None) -> str | None:
     return "not in .gitignore, so it may be work you have not committed yet"
 
 
+def find_content_lock(
+    folder: Path, *, artifact_names: frozenset[str] = frozenset()
+) -> str | None:
+    """Return why the contents of a generically named folder may be somebody's work, or None."""
+    only_copy = find_only_copy(folder, artifact_names=artifact_names)
+    if only_copy is not None:
+        return f"holds {only_copy}, which exists nowhere else in the project"
+    nested = find_nested_repository(folder)
+    if nested is not None:
+        return f"contains a Git repository ({nested})"
+    return None
+
+
 def find_lock_reason(
     folder: Path,
     *,
@@ -272,13 +291,8 @@ def find_lock_reason(
     artifact_names: frozenset[str] = frozenset(),
 ) -> str | None:
     """Return the first reason `folder` must be left alone, or None."""
-    reason = locked_location(folder)
-    if reason is not None:
-        return reason
-    only_copy = find_only_copy(folder, artifact_names=artifact_names)
-    if only_copy is not None:
-        return f"holds {only_copy}, which exists nowhere else in the project"
-    nested = find_nested_repository(folder)
-    if nested is not None:
-        return f"contains a Git repository ({nested})"
-    return git_objection(folder, git_root)
+    return (
+        locked_location(folder)
+        or find_content_lock(folder, artifact_names=artifact_names)
+        or git_objection(folder, git_root)
+    )

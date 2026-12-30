@@ -168,8 +168,16 @@ _TEXT: dict[str, tuple[str, str]] = {
         "giữ lại: {reason}",
     ),
     "ai.confirm": (
-        "Remove {count} worktree(s) ({size})? Their branches stay.",
-        "Gỡ {count} worktree ({size})? Nhánh vẫn được giữ.",
+        "Move {count} item(s) ({size}) to the holding area? Branches stay.",
+        "Chuyển {count} mục ({size}) vào khu tạm giữ? Nhánh vẫn được giữ nguyên.",
+    ),
+    "ai.branch": (
+        "Git frees the branches of these worktrees for use elsewhere after `devsweep purge`.",
+        "Sau `devsweep purge`, bạn mới mở được nhánh của các worktree này ở nơi khác.",
+    ),
+    "ai.skill": (
+        "Skill saved to {path}. Your agent can now make cleanup plans for you to review.",
+        "Đã lưu kỹ năng vào {path}. Trợ lý AI giờ có thể lập kế hoạch dọn để bạn duyệt.",
     ),
     "ai.report_only": (
         "shown only, never removed",

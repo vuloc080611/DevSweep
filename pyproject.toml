@@ -67,7 +67,7 @@ devsweep = "devsweep.cli:app"
 include = ["devsweep*"]
 
 [tool.setuptools.package-data]
-devsweep = ["py.typed"]
+devsweep = ["py.typed", "skill/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
