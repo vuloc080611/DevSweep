@@ -343,7 +343,7 @@ def delete_folders(
     sizes: Mapping[Path, int] | None = None,
     require_cleanable: bool = True,
     dry_run: bool = False,
-    use_trash: bool = False,
+    use_trash: bool | None = None,
     mode: CleanMode | None = None,
     allow_active_venv: bool = False,
     allow_git_tracked: bool = False,
@@ -355,12 +355,16 @@ def delete_folders(
     custom_rules: Sequence[CustomRule] = (),
     on_progress: Callable[[Path, int, int], None] | None = None,
 ) -> DeleteResult:
-    """Revalidate each directory, then hold, trash or delete it (`mode`, or `use_trash` for short).
+    """Revalidate each directory, then hold, trash or delete it.
 
-    Holding is the only mode `devsweep undo` can reverse.
+    Without `mode`, `use_trash` decides: True is the OS Trash, False is permanent, and None is the
+    holding area that `devsweep undo` can reverse.
     """
     if mode is None:
-        mode = CleanMode.TRASH if use_trash else CleanMode.PERMANENT
+        if use_trash is None:
+            mode = CleanMode.HOLD
+        else:
+            mode = CleanMode.TRASH if use_trash else CleanMode.PERMANENT
     result = DeleteResult(used_trash=mode is CleanMode.TRASH, dry_run=dry_run, mode=mode)
     hold: Hold | None = None
     free_before = _free_bytes(paths) if mode is CleanMode.PERMANENT and not dry_run else {}

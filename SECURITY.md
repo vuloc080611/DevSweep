@@ -6,30 +6,33 @@ Because **DevSweep** inspects and removes local filesystem directories, global c
 
 | Version | Supported |
 | :--- | :---: |
-| `1.1.x` | ✅ Active support |
-| `1.0.x` | ⚠️ Security fixes only |
-| `< 1.0` | ❌ Upgrade to `1.1.x` |
+| `2.x` | Yes |
+| `1.3.x` | Fixes for wrong deletions only |
+| `< 1.3` | No, please upgrade |
 
-## Safety Architecture & Verification Matrix
+## What protects your files
 
-Every destructive path in DevSweep is guarded by explicit invariants and backed by automated tests across Windows, macOS, and Linux (Python 3.10–3.13), including Hypothesis property-based filesystem tests.
+Every check fails closed: no answer from Git, the file system or the process list means the folder stays. The same checks run when a folder is listed and again right before it moves.
 
-| Protection Layer | Threat Mitigated | Implementation | Automated Tests |
+| Risk | Protection | Code | Tests |
 | :--- | :--- | :--- | :--- |
-| **4-Tier Risk Classification** | Treating slow-to-rebuild models or build outputs as trivial cache | `devsweep/risk.py` (`classify_risk`, `filter_by_max_risk`) | `tests/test_v1_1_reliability.py`, `tests/test_property_filesystem.py` |
-| **Protected OS Paths & Scope Containment** | Deleting filesystem roots, `$HOME`, OS trees, or paths outside target root | `devsweep/cleaner.py` (`is_protected_path`, `validate_deletion_target`) | `tests/test_cleaner.py`, `tests/test_property_filesystem.py` |
-| **Symlink & Windows NTFS Junction Guard** | Traversing or deleting targets outside workspace via symlinks/reparse points (Python 3.10–3.14) | `devsweep/utils.py` (`is_path_junction`), `devsweep/cleaner.py` (`_find_symlink_or_junction_in_ancestors`) | `tests/test_cleaner.py`, `tests/test_v04_features.py` |
-| **Symlink-Safe Read-Only Recovery** | `os.chmod` following a symlink to weaken permissions on files outside workspace | `devsweep/utils.py` (`_handle_readonly_retry`) | `tests/test_v1_1_reliability.py` |
-| **TOCTOU Pre-Delete Revalidation** | Symlink ancestor swap, newly git-tracked files, or post-scan modifications between scan and delete | `devsweep/cleaner.py` (`delete_folders`, `validate_deletion_target`) | `tests/test_v1_1_reliability.py` |
-| **Active Virtualenv / Self-Protection Guard** | Deleting the active `VIRTUAL_ENV`, `CONDA_PREFIX`, or `sys.prefix` running DevSweep | `devsweep/utils.py` (`is_active_virtualenv`), `devsweep/scanner.py`, `devsweep/cleaner.py` | `tests/test_v1_0_features.py` |
-| **In-Use Directory Detection (Best-Effort)** | Interrupting running builds/processes holding active locks (`.terraform.tfstate.lock.info`, `.cargo-lock`, Gradle/Next locks, Windows lock probe, Linux `/proc/*/cwd`) | `devsweep/activity.py` (`detect_directory_in_use`) | `tests/test_v1_1_reliability.py` |
-| **Git-Tracked & Dirty Repo Guards** | Wiping committed `build/`/`dist/`/`out/`/`target/` assets or uncommitted workspace state | `devsweep/utils.py` (`has_git_tracked_files`, `is_git_repo_dirty`), `devsweep/scanner.py`, `devsweep/cleaner.py` | `tests/test_v04_features.py`, `tests/test_v1_0_features.py`, `tests/test_v1_1_reliability.py` |
-| **`.env` Secret File Protection** | Mistaking `.env` dotenv secrets for a Python virtualenv directory | `devsweep/scanner.py` (`is_valid_python_venv`) | `tests/test_scanner.py`, `tests/test_property_filesystem.py` |
-| **Reversible Trash / Recycle Bin** | Permanent accidental deletion (`--trash` via native `send2trash`) | `devsweep/cleaner.py` (`delete_folders`) | `tests/test_v04_features.py`, `tests/test_v1_1_reliability.py` |
-| **Non-Destructive Docker & Ollama Ops** | Deleting unattached named database volumes or corrupting Ollama blob stores | `devsweep/docker_cleaner.py`, `devsweep/ollama_manager.py` (`ollama rm`) | `tests/test_docker.py`, `tests/test_v04_features.py`, `tests/test_v1_0_features.py` |
-| **Transactional & Atomic Locked History** | Misreporting partial failures or corrupting `history.json` under concurrent runs | `devsweep/history.py` (`_history_file_lock`, atomic `os.replace`), `devsweep/cleaner.py` (`CleanupStatus`) | `tests/test_v1_1_reliability.py` |
+| Your own folder has the name of a build folder | A matching project file must be next to it | `scanner.py` (`classify_folder`) | `test_traps.py` |
+| A build folder holds the only copy of something | Documents, databases, keys, signed releases and nested repositories lock it | `safety.py` (`find_content_lock`) | `test_traps.py` |
+| Work that is not committed yet | Generic names must be ignored by Git and hold no tracked file | `safety.py` (`git_objection`), `scanner.py` (`has_git_tracked_files`) | `test_traps.py`, `test_v04_features.py` |
+| Breaking an installed tool or app | Known tool and application folders are locked | `safety.py` (`locked_location`) | `test_traps.py` |
+| Changing your mind | Folders are renamed into a holding area and can be put back | `hold.py` | `test_hold.py` |
+| An edited or stale plan | `apply` treats the plan as a wish list and checks each entry again | `plan.py`, `cli_plan.py` | `test_plan.py` |
+| An edited holding-area record | `purge` only deletes inside a holding area, never through a link | `hold.py` (`_is_inside_holding_area`) | `test_hold.py` |
+| An AI agent cleaning on its own | Removing commands stop in an agent's shell | `agent_guard.py` | `test_plan.py` |
+| Unfinished work in an agent's worktree | Anything uncommitted, hidden, loose, recent or different from the main checkout keeps it; the branch always stays | `worktrees.py` | `test_ai.py` |
+| System folders, drive roots, your home folder | Refused, together with anything outside the folder you named | `cleaner.py` (`is_protected_path`, `validate_deletion_target`) | `test_cleaner.py`, `test_property_filesystem.py` |
+| Links and NTFS junctions leading elsewhere | Never followed, checked again right before moving | `cleaner.py`, `utils.py` | `test_cleaner.py`, `test_v04_features.py`, `test_v1_1_reliability.py` |
+| A folder that changed after the scan | Its modification time is compared before moving | `cleaner.py` | `test_v1_1_reliability.py`, `test_plan.py` |
+| Folders in use, active virtualenvs | Lock files, the active environment, and on Linux the working folder of running processes | `activity.py`, `scanner.py` | `test_v1_1_reliability.py`, `test_v1_0_features.py` |
+| Named Docker volumes and Ollama files | Named volumes are left out, models are removed with `ollama rm` | `docker.py`, `caches.py` | `test_docker.py`, `test_v04_features.py` |
+| A broken history after a crash | Locked, atomic writes | `history.py` | `test_v1_1_reliability.py` |
 
-> **Transparency on In-Use Detection:** OS-level process detection is intentionally zero-dependency and best-effort (active virtualenv, known build lockfiles, Windows lock probe, and Linux `/proc/*/cwd`). It cannot detect every open file handle across all OS permission boundaries; always combine it with `--dry-run` or `--trash` on active workspaces.
+**Known limits.** In-use detection cannot see every open file on every system. The content check looks at file names and at up to 20,000 entries per folder, so a very large build folder can hide something from it. The agent guard relies on environment variables that agents set, so it stops a cooperative agent, not a hostile program.
 
 ## Reporting a Vulnerability
 

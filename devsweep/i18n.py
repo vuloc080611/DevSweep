@@ -228,7 +228,11 @@ def _system_language() -> str:
 
 def current_language() -> str:
     """Return "vi" or "en"."""
-    choice = os.environ.get("DEVSWEEP_LANG") or _system_language()
+    choice = os.environ.get("DEVSWEEP_LANG")
+    if not choice:
+        # An older Windows code page has no room for Vietnamese letters.
+        encoding = getattr(sys.stdout, "encoding", None) or ""
+        choice = _system_language() if encoding.casefold().startswith("utf") else "en"
     return "vi" if choice.casefold().startswith("vi") else "en"
 
 

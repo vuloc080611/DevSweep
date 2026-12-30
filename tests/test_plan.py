@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -198,3 +200,30 @@ def test_rules_explain_agrees_with_scan(work: Path) -> None:
     assert "Can be cleaned" in _run("rules", "--explain", str(work / "web/node_modules"))
     assert "Not cleaned" in _run("rules", "--explain", str(work / "photos/build"))
     assert "package.json" in _run("rules", "--explain", str(work / "photos/build"))
+
+
+def test_vietnamese_folder_names_survive_an_old_code_page(work: Path) -> None:
+    """Windows pipes in cp1252, which cannot spell these folders."""
+    folder = work / "đồ án" / "node_modules"
+    folder.mkdir(parents=True)
+    (folder.parent / "package.json").write_text("{}", encoding="utf-8")
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    done = subprocess.run(
+        [sys.executable, "-m", "devsweep", "plan", ".", "--json"],
+        cwd=work, env=env, capture_output=True, check=True,
+    )
+    paths = [item["path"] for item in json.loads(done.stdout.decode("utf-8"))["items"]]
+    assert any("đồ án" in path for path in paths)
+    subprocess.run(
+        [sys.executable, "-m", "devsweep", "plan", "."],
+        cwd=work, env={**env, "DEVSWEEP_LANG": "vi"}, capture_output=True, check=True,
+    )
+
+
+def test_held_folders_are_not_scanned(work: Path) -> None:
+    held = work / ".devsweep-hold" / "x" / "0001" / "web"
+    (held / "node_modules").mkdir(parents=True)
+    (held / "package.json").write_text("{}", encoding="utf-8")
+    data = json.loads(runner.invoke(app, ["scan", ".", "--json"]).output)
+    assert data["count"] == 2
+    assert data["locked"] == []

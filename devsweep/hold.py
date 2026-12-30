@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import shutil
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -158,6 +159,15 @@ def _same_device(path: Path, device: int) -> bool:
         return False
 
 
+def _is_mine(folder: Path) -> bool:
+    """On a shared drive the holding folder may belong to somebody else, or be a planted link."""
+    if folder.is_symlink() or is_path_junction(folder):
+        return False
+    if sys.platform != "win32" and os.lstat(folder).st_uid != os.geteuid():
+        return False
+    return os.access(folder, os.W_OK | os.X_OK)
+
+
 def _holding_root(source: Path) -> Path:
     """Find or create the holding folder on the same volume as `source`."""
     device = os.lstat(to_extended_path(source)).st_dev
@@ -174,10 +184,11 @@ def _holding_root(source: Path) -> Path:
     for parent in reversed(candidates):
         target = parent / HOLD_DIR_NAME
         try:
-            target.mkdir(exist_ok=True)
+            # Private, because the folders come from places others may not be able to read.
+            target.mkdir(mode=0o700, exist_ok=True)
         except OSError:
             continue
-        if _same_device(target, device):
+        if _same_device(target, device) and _is_mine(target):
             return target
     raise OSError(f"No writable place on the same drive as {source}. Use --trash instead.")
 
@@ -223,6 +234,9 @@ def restore_hold(hold: Hold) -> RestoreResult:
     result = RestoreResult()
     for item in hold.present:
         original = Path(item.original)
+        if not _is_inside_holding_area(Path(item.stored), hold.hold_id):
+            result.conflicts.append((item, "the stored path is not inside a holding area"))
+            continue
         if os.path.lexists(to_extended_path(original)):
             result.conflicts.append((item, "something new is already there"))
             continue

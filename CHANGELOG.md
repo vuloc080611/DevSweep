@@ -6,9 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-30
+
+Get your drive back without losing work: plan, apply, undo.
+
+### Changed: what to know before you upgrade
+- `clean` moves folders to a holding area on the same drive instead of deleting them. `devsweep undo` puts them back, `devsweep purge` frees the space. Scripts that need the old behaviour pass `--permanent`. `trash = false` in `devsweep.toml` now means the holding area.
+- `dist`, `build` and `out` are in the caution tier and need `--max-risk caution` (or `--type`).
+- `global clean` and `hf clean` use the OS Trash unless you pass `--permanent`.
+- A folder is only recognised when the project file that explains it is next to it: `target` needs `Cargo.toml`, `pom.xml` or `build.sbt`, `.venv` needs `pyvenv.cfg`. `--names-only` restores matching by name, and puts those results in the caution tier.
+- `devsweep` without a command shows a short home screen.
+- SDK: `delete_folders` holds by default and checks Git, activity and contents unless told not to.
+
 ### Added
-- **Self-Contained HTML Audit Report (`devsweep audit --format html --output report.html`):** Added `format_audit_html()` in `devsweep/reports.py` generating a zero-dependency light/dark HTML dashboard with Disk Health Overview, Category Breakdown bars, and Top-N Space Consumers (with strict HTML escaping).
-- **JSON Configuration Output (`devsweep config show --json`):** Emits active settings, resolved config file path, and `[[custom_rules]]` as structured JSON for scripts and CI checks.
+- `plan`, `apply`, `undo` and `purge`. A plan is a JSON file you can read, edit and review. `apply` checks every entry again and refuses plans older than seven days.
+- `devsweep ai`: finds Git worktrees left by coding agents and removes only those where nothing would be lost. Reports what AI tools store, and can move the `state.vscdb.backup` that Cursor no longer updates.
+- `devsweep ai skill`: a skill that lets an agent make plans. Commands that remove something stop when an agent runs them.
+- `devsweep reclaim`: measures Docker Desktop, WSL, Xcode, snap and journal space and prints the steps to free it. Changes nothing.
+- `rules --explain <path>` runs the real checks on one folder and says why it would go or stay.
+- Vietnamese for the home screen and safety messages (`DEVSWEEP_LANG`).
+- `uvx devsweep-cli` works without naming the command. This repository is also a Scoop bucket and a Homebrew tap.
+- `audit --format html` and `config show --json`.
+
+### Fixed
+- Folders that only share a name with build output could be deleted: `photos/target`, `novel/build`, a `venv` that is not one.
+- `dist`, `build` and similar folders are kept when they hold the only copy of a document, database, key or signed release, a nested repository, or work that is neither committed nor ignored.
+- Folders inside nvm, Volta, VS Code extensions, `AppData` and other installed tools are never offered when you scan a parent folder.
+- Uncommitted edits deep in a project count as activity, so `--older-than` no longer calls it idle.
+- When Git did not answer, tracked files were treated as untracked. No answer now means keep.
+- Files hard-linked by pnpm, uv or Bun were counted as reclaimable, and Trash moves as freed.
+- `rules --explain` could disagree with what `scan` did.
 
 ## [1.3.0] - 2026-12-21
 

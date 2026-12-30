@@ -45,7 +45,7 @@ from devsweep.risk import (
     classify_risk,
     summarize_risk_breakdown,
 )
-from devsweep.utils import format_age, format_size
+from devsweep.utils import format_age, format_size, short_path
 
 RISK_STYLES: dict[RiskLevel, str] = {
     RiskLevel.SAFE: "bold green",
@@ -461,10 +461,9 @@ def show_skipped_locked_notice(
     if not locked:
         return
     active_console = console or get_console()
-    title = f"{get_icon('shield', active_console)} {t('locked.title', count=len(locked))}"
-    active_console.print(Text(title, style="bold green"))
+    active_console.print(Text(f"{t('locked.title', count=len(locked))}:", style="bold green"))
     for path, reason in locked[:limit]:
-        active_console.print(Text.assemble((f"  {path}", ""), (f"  {reason}", "dim")))
+        active_console.print(Text.assemble(f"  {short_path(path)}: ", (reason, "dim")))
     if len(locked) > limit:
         active_console.print(Text(f"  {t('locked.more', count=len(locked) - limit)}", style="dim"))
 

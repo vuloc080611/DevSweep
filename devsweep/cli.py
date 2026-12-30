@@ -38,6 +38,7 @@ from devsweep.cli_common import (
     run_scan,
     show_safety_notices,
     stop_if_agent,
+    use_safe_encoding,
 )
 from devsweep.cli_plan import START_PANEL
 from devsweep.cli_plan import register as register_plan_commands
@@ -287,6 +288,7 @@ def main(
 ) -> None:
     """Get your drive back without losing work: plan, apply, undo."""
     _ = show_version
+    use_safe_encoding()
     ctx.ensure_object(dict)
     ctx.obj["no_color"] = no_color
     ctx.obj["quiet"] = quiet

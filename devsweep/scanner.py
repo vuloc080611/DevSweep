@@ -18,7 +18,7 @@ from devsweep.ignore import (
 from devsweep.models import CustomRule, FolderType, ScanResult, ScanSummary
 from devsweep.rebuild import describe_rebuild
 from devsweep.risk import classify_folder_risk
-from devsweep.safety import find_lock_reason, iter_files, locked_location, run_git
+from devsweep.safety import HOLD_DIR_NAME, find_lock_reason, iter_files, locked_location, run_git
 from devsweep.utils import is_entry_link, is_path_junction, resolve_user_path, to_extended_path
 
 DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(DEFAULT_IGNORE_PATTERNS)
@@ -695,6 +695,8 @@ def _walk_candidates(
                         continue
 
                     name = entry.name
+                    if name in {HOLD_DIR_NAME, ".devsweep"}:
+                        continue  # Already cleaned, waiting for undo or purge.
                     rel_posix = f"{rel_prefix}/{name}" if rel_prefix else name
 
                     if matcher.is_ignored(rel_posix, is_dir=True):

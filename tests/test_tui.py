@@ -104,7 +104,7 @@ def test_tui_render_and_run_selector_with_mock_keys(
     console.print(render_tui(state))
     rendered = buf.getvalue()
     assert "DevSweep Interactive TUI" in rendered
-    assert "TRASH (recoverable)" in rendered
+    assert "REVERSIBLE" in rendered
     assert "rust_app" in rendered
 
     keys = iter(["SPACE", "t", "ENTER"])

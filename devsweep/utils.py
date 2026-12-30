@@ -240,3 +240,11 @@ def parse_size(raw: str) -> int:
         raise ValueError(f"Unknown size unit: {match.group(2)!r}. Supported units: {supported}.")
 
     return int(float(match.group(1)) * multiplier)
+
+
+def short_path(path: Path) -> str:
+    """Shorten a path the way a shell prompt does. Files always keep the full one."""
+    for base, prefix in ((Path.cwd(), Path()), (Path.home(), Path("~"))):
+        if path != base and path.is_relative_to(base):
+            return str(prefix / path.relative_to(base))
+    return str(path)

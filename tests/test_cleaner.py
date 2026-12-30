@@ -155,7 +155,7 @@ def test_delete_folders_handles_permission_and_os_errors(
 
     monkeypatch.setattr(shutil, "rmtree", fake_rmtree)
 
-    result = delete_folders([nm_locked, venv_ok], allowed_roots=[tmp_path])
+    result = delete_folders([nm_locked, venv_ok], allowed_roots=[tmp_path], use_trash=False)
 
     assert nm_locked.exists()
     assert not venv_ok.exists()

@@ -181,3 +181,23 @@ def test_purge_refuses_a_link_in_place_of_the_held_folder(tmp_path: Path) -> Non
         pytest.skip("links are not allowed here")
     assert purge_holds([hold]).purged == []
     assert (precious / "a.txt").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners")
+def test_a_planted_holding_folder_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    modules = _project(tmp_path / "drive" / "me")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "drive" / ".devsweep-hold").symlink_to(elsewhere, target_is_directory=True)
+
+    def same_device(path: Path, device: int) -> bool:
+        return path == tmp_path / "drive" or tmp_path / "drive" in path.parents
+
+    monkeypatch.setattr(hold_module, "_same_device", same_device)
+    hold = _hold_one(modules)
+    assert list(elsewhere.iterdir()) == []
+    own = tmp_path / "drive" / "me" / ".devsweep-hold"
+    assert (own / hold.hold_id).is_dir()
+    assert own.stat().st_mode & 0o077 == 0

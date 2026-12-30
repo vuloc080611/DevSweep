@@ -54,7 +54,7 @@ from devsweep.plan import (
 )
 from devsweep.risk import classify_folder_risk
 from devsweep.scanner import classify_folder
-from devsweep.utils import format_size, parse_duration
+from devsweep.utils import format_size, parse_duration, short_path
 
 START_PANEL = "Start here"
 
@@ -92,7 +92,7 @@ def _show_plan_items(items: list[PlanItem], console: Console) -> None:
     for number, item in enumerate(items, start=1):
         table.add_row(
             str(number),
-            Text(item.path),
+            Text(short_path(Path(item.path))),
             format_size(item.size_bytes),
             Text(item.risk, style=_risk_style(item.risk)),
             Text(item.rebuild or item.rebuild_note),
@@ -151,7 +151,6 @@ def plan(
         leave_out_caution=not interactive,
         quiet=silent,
     )
-    show_safety_notices(outcome, console, quiet=silent)
     results = [item for item in outcome.results if not item.in_use]
     if interactive and results:
         results = select_folders_interactive(
@@ -163,6 +162,7 @@ def plan(
         typer.echo(plan_to_json(draft), nl=False)
         return
     if not draft.items:
+        show_safety_notices(outcome, console, quiet=silent)
         console.print(Text(t("plan.empty"), style="green"))
         return
     try:
@@ -170,6 +170,7 @@ def plan(
     except PlanError as exc:
         raise _fail(str(exc), console) from exc
     _show_plan_items(draft.items, console)
+    show_safety_notices(outcome, console, quiet=silent)
     console.print(Text(t("plan.saved", path=output), style="green"))
     console.print(Text(t("plan.next", path=output), style="cyan"))
 

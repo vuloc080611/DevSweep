@@ -177,7 +177,7 @@ def _build_help_panel() -> Panel:
         ("Selection:  ", "bold cyan"),
         ("Space toggle   |   a all   |   o stale (>30d)   |   n none\n", ""),
         ("Controls:   ", "bold cyan"),
-        ("s sort   |   t Trash/Permanent   |   / filter   |   i inspector   |   ? help\n", ""),
+        ("s sort   |   t reversible/permanent   |   / filter   |   i inspector   |   ? help\n", ""),
         ("Confirm:    ", "bold cyan"),
         ("Enter / d confirm cleanup   |   q / Esc quit safely", ""),
     )
@@ -198,7 +198,7 @@ def render_tui(state: TuiState) -> Group:
     window = visible[start:end]
 
     mode_text = (
-        Text("TRASH (recoverable)", style="bold green")
+        Text("REVERSIBLE", style="bold green")
         if state.use_trash
         else Text("PERMANENT DELETE", style="bold red")
     )
@@ -293,7 +293,7 @@ def render_tui(state: TuiState) -> Group:
         (f"   |   Showing {len(window)}/{total_visible}", "dim"),
     )
     controls = Text(
-        "Keys: ↑/↓ move | Space toggle | a all | o stale | n none | s sort | t trash | / filter | i info | ? help | Enter ok | q quit",
+        "Keys: ↑/↓ move | Space toggle | a all | o stale | n none | s sort | t reversible/permanent | / filter | i info | ? help | Enter ok | q quit",
         style="dim",
     )
     renderables.extend([footer_stats, controls])
@@ -518,7 +518,7 @@ def render_universal_tui(state: UniversalTuiState) -> Group:
         if idx < 3:
             tab_bar.append("  ")
 
-    mode_str = "TRASH" if state.use_trash else "PERMANENT"
+    mode_str = "REVERSIBLE" if state.use_trash else "PERMANENT"
     tab_bar.append(f"   |   Mode: {mode_str}", style="bold green" if state.use_trash else "bold red")
 
     rows = state._current_rows()
@@ -569,7 +569,7 @@ def render_universal_tui(state: UniversalTuiState) -> Group:
         (format_size(state.total_selected_bytes), "bold green"),
     )
     controls = Text(
-        "Keys: Tab/1-4 switch tabs | ↑/↓ move | Space toggle | a all | n none | t trash | / filter | i info | ? help | Enter ok | q quit",
+        "Keys: Tab/1-4 switch tabs | ↑/↓ move | Space toggle | a all | n none | t reversible/permanent | / filter | i info | ? help | Enter ok | q quit",
         style="dim",
     )
     renderables.extend([footer, controls])

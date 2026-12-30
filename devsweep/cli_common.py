@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -88,6 +90,23 @@ def emit_report(payload: str, output: Path | None, console: Console) -> None:
             raise typer.Exit(code=1) from exc
         return
     typer.echo(payload)
+
+
+def use_safe_encoding() -> None:
+    """Never crash on a folder name the terminal's code page cannot show.
+
+    Windows still pipes text in an old code page. Files and other programs get UTF-8 instead, and a
+    terminal shows a question mark for a letter it does not know.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if not isinstance(stream, io.TextIOWrapper):
+            continue
+        if stream.encoding.casefold().replace("-", "") == "utf8":
+            continue
+        if stream.isatty():
+            stream.reconfigure(errors="replace")
+        else:
+            stream.reconfigure(encoding="utf-8")
 
 
 def resolve_console(ctx: typer.Context, no_color: bool = False) -> Console:

@@ -8,7 +8,7 @@ description: Free up disk space on a developer machine without losing work. Use 
 You find and explain. The user decides and removes. DevSweep refuses to remove anything from an
 agent's shell, so do not look for a way around that.
 
-Run it with `devsweep`, or `uvx --from devsweep-cli devsweep` when it is not installed.
+Run it with `devsweep`, or `uvx devsweep-cli` when it is not installed.
 
 ## Look
 

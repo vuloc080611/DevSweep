@@ -22,7 +22,7 @@ from devsweep.errors import ExitCode
 from devsweep.hold import hold_item, new_hold
 from devsweep.i18n import t
 from devsweep.models import SCHEMA_VERSION, CleanMode, DeleteResult
-from devsweep.utils import format_size, parse_duration
+from devsweep.utils import format_size, parse_duration, short_path
 from devsweep.worktrees import (
     DEFAULT_IDLE,
     WORKTREE_KIND,
@@ -75,7 +75,7 @@ def _show_worktrees(worktrees: list[Worktree], console: Console) -> None:
             if item.keep_reason is None
             else Text(t("ai.keep", reason=item.keep_reason), style="yellow")
         )
-        table.add_row(Text(str(item.path)), item.agent or "-", format_size(item.size_bytes), verdict)
+        table.add_row(Text(short_path(item.path)), item.agent or "-", format_size(item.size_bytes), verdict)
     console.print(table)
 
 
