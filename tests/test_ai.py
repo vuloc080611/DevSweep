@@ -188,7 +188,7 @@ def _age(repo: Path) -> None:
 
 @needs_git
 def test_clean_undo_and_purge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_ai, "scan_ai_data", lambda: [])
+    monkeypatch.setattr(cli_ai, "scan_ai_data", list)
     path = add_worktree(repo)
     _age(repo)
     result = runner.invoke(app, ["ai", "clean", str(repo), "--yes"])
@@ -208,7 +208,7 @@ def test_clean_undo_and_purge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 @needs_git
 def test_own_worktrees_need_all(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_ai, "scan_ai_data", lambda: [])
+    monkeypatch.setattr(cli_ai, "scan_ai_data", list)
     mine = repo.parent / "shop-hotfix"
     git(repo, "worktree", "add", "-b", "hotfix", str(mine))
     then = time.time() - 10 * 86400
@@ -226,7 +226,7 @@ def test_own_worktrees_need_all(repo: Path, monkeypatch: pytest.MonkeyPatch) -> 
 def test_scan_json_and_bare_command(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     add_worktree(repo)
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli_ai, "scan_ai_data", lambda: [])
+    monkeypatch.setattr(cli_ai, "scan_ai_data", list)
     data = json.loads(runner.invoke(app, ["ai", "scan", str(repo), "--json"]).output)
     assert data["worktrees"][0]["agent"] == "Claude Code"
     assert data["worktrees"][0]["removable"] is False

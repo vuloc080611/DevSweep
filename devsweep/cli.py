@@ -39,7 +39,10 @@ from devsweep.cli_common import (
     show_safety_notices,
     stop_if_agent,
 )
+from devsweep.cli_plan import START_PANEL
 from devsweep.cli_plan import register as register_plan_commands
+from devsweep.cli_reclaim import register as register_reclaim
+from devsweep.cli_reclaim import show_home
 from devsweep.config import (
     get_user_config_path,
     load_config,
@@ -142,21 +145,17 @@ _VALID_SORTS = frozenset({"size", "age", "path"})
 
 app = typer.Typer(
     name="devsweep",
-    help=(
-        "Scan and safely clean developer build artifacts, global package & AI caches, "
-        "and unused Docker resources."
-    ),
+    help="Get your drive back without losing work: plan, apply, undo.",
     epilog=(
         "Examples:\n\n"
-        "  devsweep audit ~\n\n"
-        "  devsweep tui --all\n\n"
-        "  devsweep scan . --older-than 30d --format md\n\n"
-        "  devsweep clean ./projects --interactive\n\n"
-        "  devsweep global ollama list\n\n"
-        "  devsweep doctor\n\n"
-        "  devsweep check . --warn-above 2GB --fail"
+        "  devsweep plan ~/projects\n\n"
+        "  devsweep apply\n\n"
+        "  devsweep undo\n\n"
+        "  devsweep ai\n\n"
+        "  devsweep reclaim\n\n"
+        "  devsweep tui --all"
     ),
-    no_args_is_help=True,
+    invoke_without_command=True,
 )
 docker_app = typer.Typer(
     name="docker",
@@ -220,7 +219,8 @@ app.add_typer(global_app, name="global")
 app.add_typer(config_app, name="config")
 app.add_typer(history_app, name="history")
 register_plan_commands(app)
-app.add_typer(ai_app, name="ai")
+app.add_typer(ai_app, name="ai", rich_help_panel=START_PANEL)
+register_reclaim(app)
 
 
 def _resolve_format(
@@ -285,11 +285,13 @@ def main(
         typer.Option("--quiet", "-q", help="Suppress progress spinners and informational notices."),
     ] = False,
 ) -> None:
-    """DevSweep CLI entrypoint."""
+    """Get your drive back without losing work: plan, apply, undo."""
     _ = show_version
     ctx.ensure_object(dict)
     ctx.obj["no_color"] = no_color
     ctx.obj["quiet"] = quiet
+    if ctx.invoked_subcommand is None:
+        show_home(get_console(no_color=no_color))
 
 
 @app.command(

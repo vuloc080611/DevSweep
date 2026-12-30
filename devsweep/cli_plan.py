@@ -56,6 +56,8 @@ from devsweep.risk import classify_folder_risk
 from devsweep.scanner import classify_folder
 from devsweep.utils import format_size, parse_duration
 
+START_PANEL = "Start here"
+
 NoColor = Annotated[bool, typer.Option("--no-color", help="Disable colored terminal output.")]
 Yes = Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")]
 
@@ -369,4 +371,4 @@ def purge(
 def register(app: typer.Typer) -> None:
     """Attach the four commands to the main app."""
     for command in (plan, apply, undo, purge):
-        app.command()(command)
+        app.command(rich_help_panel=START_PANEL)(command)
