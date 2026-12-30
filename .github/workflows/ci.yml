@@ -66,6 +66,15 @@ jobs:
           devsweep --version
           python -m devsweep --version
 
+      - name: Show the first screens on this system
+        env:
+          DEVSWEEP_LANG: vi
+        run: |
+          devsweep
+          devsweep ai
+          devsweep reclaim
+          devsweep plan . --json
+
   package-check:
     name: Build & Install Verification
     runs-on: ubuntu-latest
