@@ -18,9 +18,12 @@ from rich.text import Text
 from devsweep.audit_history import AuditComparison, format_signed_delta
 from devsweep.doctor import DoctorCheck
 from devsweep.history import get_trash_restore_hint
+from devsweep.hold import find_hold
+from devsweep.i18n import t
 from devsweep.models import (
     SCHEMA_VERSION,
     CacheCategory,
+    CleanMode,
     CleanupStatus,
     DeleteResult,
     DockerCleanResult,
@@ -42,7 +45,7 @@ from devsweep.risk import (
     classify_risk,
     summarize_risk_breakdown,
 )
-from devsweep.utils import format_age, format_size
+from devsweep.utils import format_age, format_size, short_path
 
 RISK_STYLES: dict[RiskLevel, str] = {
     RiskLevel.SAFE: "bold green",
@@ -449,6 +452,31 @@ def show_skipped_dirty_notice(
     active_console.print(notice)
 
 
+def show_skipped_locked_notice(
+    locked: Sequence[tuple[Path, str]],
+    console: Console | None = None,
+    limit: int = 5,
+) -> None:
+    """List folders DevSweep refuses to touch, each with its reason."""
+    if not locked:
+        return
+    active_console = console or get_console()
+    active_console.print(Text(f"{t('locked.title', count=len(locked))}:", style="bold green"))
+    for path, reason in locked[:limit]:
+        active_console.print(Text.assemble(f"  {short_path(path)}: ", (reason, "dim")))
+    if len(locked) > limit:
+        active_console.print(Text(f"  {t('locked.more', count=len(locked) - limit)}", style="dim"))
+
+
+def show_left_out_notice(items: Sequence[ScanResult], console: Console | None = None) -> None:
+    """Say which caution-tier folders the default selection does not include."""
+    if not items:
+        return
+    active_console = console or get_console()
+    size = format_size(sum(item.size_bytes for item in items))
+    active_console.print(Text(t("caution.left", count=len(items), size=size), style="dim"))
+
+
 def show_protected_named_volumes_notice(
     protected_names: Sequence[str],
     console: Console | None = None,
@@ -662,12 +690,16 @@ def confirm_deletion(
     selected: Sequence[ScanResult],
     console: Console | None = None,
     *,
-    use_trash: bool = False,
+    mode: CleanMode = CleanMode.HOLD,
 ) -> bool:
-    """Prompt user for explicit confirmation before deleting or trashing selected folders."""
+    """Ask before anything moves. The wording says whether it can be undone."""
     active_console = console or get_console()
     total_size = sum(item.size_bytes for item in selected)
-    verb = "move to Trash" if use_trash else "delete"
+    verb = {
+        CleanMode.HOLD: "move to the holding area",
+        CleanMode.TRASH: "move to Trash",
+        CleanMode.PERMANENT: "permanently delete",
+    }[mode]
     prompt_text = Text.assemble(
         (f"Are you sure you want to {verb} ", "bold yellow"),
         (f"{len(selected)}", "bold red"),
@@ -678,7 +710,7 @@ def confirm_deletion(
     active_console.print(prompt_text)
 
     try:
-        label = "Confirm move to Trash" if use_trash else "Confirm deletion"
+        label = "Confirm deletion" if mode is CleanMode.PERMANENT else "Confirm move"
         return Confirm.ask(label, console=active_console, default=False)
     except (EOFError, KeyboardInterrupt):
         return False
@@ -689,12 +721,16 @@ def deletion_progress(
     total: int,
     console: Console,
     *,
-    use_trash: bool = False,
+    mode: CleanMode = CleanMode.HOLD,
 ) -> Iterator[Callable[[Path, int, int], None]]:
     """Display a Rich progress bar during folder deletion/trashing and yield a callback."""
     encoding = (console.encoding or "").lower()
     spinner_name = "dots" if encoding.startswith("utf") and not console.no_color else "line"
-    verb = "Moving to Trash" if use_trash else "Deleting"
+    verb = {
+        CleanMode.HOLD: "Moving aside",
+        CleanMode.TRASH: "Moving to Trash",
+        CleanMode.PERMANENT: "Deleting",
+    }[mode]
 
     with Progress(
         SpinnerColumn(spinner_name=spinner_name, style="yellow"),
@@ -716,6 +752,24 @@ def deletion_progress(
 
         yield _on_progress
         progress.update(task_id, completed=max(total, 1))
+
+
+def _after_cleanup_lines(result: DeleteResult) -> list[tuple[str, str]]:
+    """Say what really happened to the drive, and how to go back."""
+    if result.mode is CleanMode.HOLD and result.hold_id is not None:
+        return [
+            (t("hold.not_freed"), "yellow"),
+            (t("hold.undo", id=result.hold_id), "green"),
+        ]
+    if result.mode is CleanMode.TRASH:
+        return [
+            (t("trash.not_freed"), "yellow"),
+            ("Restorable: Yes (OS Trash / Recycle Bin)", "green"),
+        ]
+    lines = [("Restorable: No (permanent deletion)", "dim")]
+    if result.disk_freed_bytes is not None:
+        lines.insert(0, (t("freed.real", size=format_size(result.disk_freed_bytes)), "bold green"))
+    return lines
 
 
 def show_delete_summary(
@@ -745,11 +799,15 @@ def show_delete_summary(
         summary_text.append(f"   |   ID: {cleanup_id}", style="dim")
     summary_text.append("\n")
 
-    action_label = "Moved to Trash: " if result.used_trash else "Deleted: "
+    action_label = {
+        CleanMode.HOLD: t("hold.moved"),
+        CleanMode.TRASH: "Moved to Trash: ",
+        CleanMode.PERMANENT: "Deleted: ",
+    }[result.mode]
     summary_text.append(action_label, style="bold")
-    summary_text.append(f"{result.deleted_count} folder(s)\n", style="bold cyan")
-    summary_text.append("Freed space: ", style="bold")
-    summary_text.append(f"{format_size(result.freed_bytes)}\n", style="bold green")
+    summary_text.append(
+        f"{result.deleted_count} folder(s), {format_size(result.freed_bytes)}\n", style="bold cyan"
+    )
     summary_text.append("Errors: ", style="bold")
     summary_text.append(
         str(result.failed_count),
@@ -760,11 +818,8 @@ def show_delete_summary(
         summary_text.append("Skipped: ", style="bold")
         summary_text.append(str(result.skipped_count), style="bold yellow")
     if result.deleted_count > 0:
-        summary_text.append("\nRestorable: ", style="bold")
-        summary_text.append(
-            "Yes (OS Trash / Recycle Bin)" if result.used_trash else "No (permanent deletion)",
-            style="green" if result.used_trash else "dim",
-        )
+        for line, style in _after_cleanup_lines(result):
+            summary_text.append(f"\n{line}", style=style)
 
     if tx_status == CleanupStatus.FAILED:
         border_style = "red"
@@ -1333,7 +1388,7 @@ def show_audit_dashboard(
     total_bytes = proj_bytes + ai_bytes + pkg_bytes + docker_bytes
 
     buckets: list[tuple[str, int, int, str, str]] = [
-        ("Project Artifacts", len(project_items), proj_bytes, "bold yellow", "devsweep clean --trash -i"),
+        ("Project Artifacts", len(project_items), proj_bytes, "bold yellow", "devsweep clean -i"),
         ("Global Caches", len(pkg_items), pkg_bytes, "bold cyan", "devsweep global clean -i"),
         ("AI / ML Caches", len(ai_items), ai_bytes, "bold magenta", "devsweep global clean -c ai"),
         (
@@ -1778,6 +1833,7 @@ def format_scan_results_json(
     targets: Sequence[Path] | None = None,
     *,
     sort_by: str = "size",
+    locked: Sequence[tuple[Path, str]] = (),
 ) -> str:
     """Serialize discovered folder scan results into a deterministic JSON payload."""
     ordered = sort_scan_results(results, sort_by=sort_by)
@@ -1800,9 +1856,13 @@ def format_scan_results_json(
                 "risk_level": item.risk_level.value,
                 "risk_reason": item.risk_reason,
                 "in_use": item.in_use,
+                "shared_bytes": item.shared_bytes,
+                "rebuild_command": item.rebuild_command,
+                "rebuild_note": item.rebuild_note,
             }
             for item in ordered
         ],
+        "locked": [{"path": str(path), "reason": reason} for path, reason in locked],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
@@ -1958,11 +2018,27 @@ def format_history_json(entries: Sequence[SweepHistoryEntry]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
+def _is_still_restorable(entry: SweepHistoryEntry) -> bool:
+    """A held cleanup stops being restorable once it is purged or put back."""
+    if entry.hold_id is None:
+        return entry.restorable
+    hold = find_hold(entry.hold_id)
+    return hold is not None and bool(hold.present)
+
+
+def _restore_hint(entry: SweepHistoryEntry) -> str | None:
+    if not _is_still_restorable(entry):
+        return None
+    if entry.hold_id is not None:
+        return f"devsweep undo {entry.hold_id}"
+    return get_trash_restore_hint()
+
+
 def format_history_entry_json(entry: SweepHistoryEntry) -> str:
     """Serialize a single cleanup transaction entry into JSON."""
     payload: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
-        "restore_hint": get_trash_restore_hint() if entry.restorable else None,
+        "restore_hint": _restore_hint(entry),
         **_history_entry_to_dict(entry),
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
@@ -1980,7 +2056,8 @@ def _history_entry_to_dict(entry: SweepHistoryEntry) -> dict[str, object]:
         "freed_bytes": entry.freed_bytes,
         "freed_human": format_size(entry.freed_bytes),
         "used_trash": entry.used_trash,
-        "restorable": entry.restorable,
+        "restorable": _is_still_restorable(entry),
+        "hold_id": entry.hold_id,
         "items": [
             {
                 "path": rec.path,
@@ -2023,7 +2100,7 @@ def show_history_table(
         border_style="bright_black",
         expand=False,
     )
-    table.add_column("Cleanup ID", style="bold cyan", no_wrap=True)
+    table.add_column("Cleanup ID", style="bold cyan", no_wrap=True, min_width=12)
     table.add_column("Timestamp", style="dim", no_wrap=True)
     table.add_column("Command", style="white", no_wrap=True)
     table.add_column("Status", no_wrap=True)
@@ -2047,7 +2124,9 @@ def show_history_table(
             str(entry.items_cleaned),
             Text(str(entry.failed_count), style="bold red" if entry.failed_count > 0 else "dim"),
             format_size(entry.freed_bytes),
-            Text("Yes (Trash)", style="green") if entry.restorable else Text("No", style="dim"),
+            Text("Yes (undo)" if entry.hold_id else "Yes (Trash)", style="green")
+            if _is_still_restorable(entry)
+            else Text("No", style="dim"),
         )
     active_console.print(table)
     active_console.print(
@@ -2073,9 +2152,10 @@ def show_history_entry_detail(
     header.append("Freed:      ", style="bold")
     header.append(f"{format_size(entry.freed_bytes)}   |   ", style="bold green")
     header.append("Restorable: ", style="bold")
-    header.append("Yes (Trash)" if entry.restorable else "No (Permanent / Native CLI)", style="green" if entry.restorable else "dim")
-    if entry.restorable:
-        header.append(f"\nRestore:    {get_trash_restore_hint()}", style="cyan")
+    hint = _restore_hint(entry)
+    header.append("Yes" if hint else "No", style="green" if hint else "dim")
+    if hint:
+        header.append(f"\nRestore:    {hint}", style="cyan")
 
     active_console.print(
         Panel(header, title=f"Cleanup Transaction {entry.cleanup_id}", border_style="cyan", box=box.ROUNDED, expand=False)

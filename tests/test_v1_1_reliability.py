@@ -190,6 +190,7 @@ def test_readonly_retry_refuses_to_chmod_junction_or_symlink_mocked(tmp_path: Pa
         mock_chmod.assert_not_called()
 
 
+@pytest.mark.bare_names
 def test_toctou_post_scan_modification_blocks_deletion(tmp_path: Path) -> None:
     """If a folder is modified after scan snapshot timestamp, delete_folders must skip it."""
     proj = tmp_path / "proj"
@@ -210,6 +211,7 @@ def test_toctou_post_scan_modification_blocks_deletion(tmp_path: Path) -> None:
     assert "TOCTOU" in result.skipped[0][1]
 
 
+@pytest.mark.bare_names
 def test_toctou_git_tracked_recheck_blocks_deletion(tmp_path: Path) -> None:
     """If files in `dist/` become git-tracked after scan, delete_folders(allow_git_tracked=False) must skip."""
     repo = tmp_path / "repo"
@@ -228,9 +230,10 @@ def test_toctou_git_tracked_recheck_blocks_deletion(tmp_path: Path) -> None:
     assert dist.exists()
     assert result.deleted_count == 0
     assert result.skipped_count == 1
-    assert "Git-tracked" in result.skipped[0][1]
+    assert ".gitignore" in result.skipped[0][1]
 
 
+@pytest.mark.bare_names
 def test_activity_detection_protects_active_terraform_lock(tmp_path: Path) -> None:
     """A `.terraform` dir with a sibling `.terraform.tfstate.lock.info` must be flagged IN USE and skipped."""
     proj = tmp_path / "infra"
@@ -341,6 +344,7 @@ def test_concurrent_history_writes_are_atomic_and_lossless(tmp_path: Path) -> No
 # ---- 4. Audit Risk Breakdown, Top Consumers & TUI Risk Inspector ----
 
 
+@pytest.mark.bare_names
 def test_audit_json_includes_risk_breakdown_and_top_consumers(tmp_path: Path) -> None:
     """`devsweep audit --json` must emit risk_breakdown and sorted top_consumers."""
     proj = tmp_path / "demo"

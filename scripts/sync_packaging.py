@@ -1,7 +1,10 @@
-"""Sync real PyPI sdist & wheel URLs and SHA256 hashes into packaging manifests.
+"""Point the Scoop manifest and the Homebrew formula at a release that is on PyPI.
 
 Usage:
-    python scripts/sync_packaging.py --version 1.0.0
+    python scripts/sync_packaging.py --version 2.0.0
+
+Hashes come from PyPI, so run this after the release is published. Homebrew installs without
+network access, which is why the formula also pins every runtime dependency.
 """
 
 from __future__ import annotations
@@ -9,71 +12,85 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
+import sys
+import tempfile
 import urllib.request
 from pathlib import Path
+from typing import Any
 
-PYPI_JSON_URL = "https://pypi.org/pypi/devsweep-cli/{version}/json"
-
-
-def fetch_pypi_release_assets(version: str) -> tuple[str, str, str, str]:
-    """Return (sdist_url, sdist_sha256, wheel_url, wheel_sha256) from PyPI JSON API."""
-    url = PYPI_JSON_URL.format(version=version)
-    req = urllib.request.Request(url, headers={"User-Agent": "DevSweep-Packaging-Sync/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    sdist_url = sdist_sha = wheel_url = wheel_sha = ""
-    for file_info in data.get("urls", []):
-        packagetype = file_info.get("packagetype")
-        digests = file_info.get("digests", {})
-        if packagetype == "sdist":
-            sdist_url = str(file_info["url"])
-            sdist_sha = str(digests["sha256"])
-        elif packagetype == "bdist_wheel":
-            wheel_url = str(file_info["url"])
-            wheel_sha = str(digests["sha256"])
-
-    if not (sdist_url and sdist_sha and wheel_url and wheel_sha):
-        raise RuntimeError(f"Incomplete PyPI release files for devsweep-cli=={version}")
-    return sdist_url, sdist_sha, wheel_url, wheel_sha
+PACKAGE = "devsweep-cli"
+REPO = Path(__file__).resolve().parent.parent
+SCOOP = REPO / "bucket" / "devsweep.json"
+FORMULA = REPO / "Formula" / "devsweep.rb"
 
 
-def update_homebrew_formula(formula_path: Path, sdist_url: str, sdist_sha: str) -> None:
-    """Update url and sha256 fields in packaging/homebrew/devsweep.rb."""
-    text = formula_path.read_text(encoding="utf-8")
-    text = re.sub(r'^\s*url\s+"[^"]+"', f'  url "{sdist_url}"', text, count=1, flags=re.MULTILINE)
-    text = re.sub(
-        r'^\s*sha256\s+"[^"]+"', f'  sha256 "{sdist_sha}"', text, count=1, flags=re.MULTILINE
+def fetch_release(package: str, version: str) -> dict[str, tuple[str, str]]:
+    """Return {"sdist": (url, sha256), "bdist_wheel": (url, sha256)} for one release."""
+    request = urllib.request.Request(
+        f"https://pypi.org/pypi/{package}/{version}/json",
+        headers={"User-Agent": "DevSweep-Packaging-Sync"},
     )
-    formula_path.write_text(text, encoding="utf-8")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data: dict[str, Any] = json.loads(response.read())
+    return {
+        str(item["packagetype"]): (str(item["url"]), str(item["digests"]["sha256"]))
+        for item in data["urls"]
+    }
 
 
-def update_scoop_manifest(manifest_path: Path, version: str, wheel_url: str, wheel_sha: str) -> None:
-    """Update version, url, and hash fields in packaging/scoop/devsweep.json."""
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+def resolve_dependencies(version: str) -> list[tuple[str, str]]:
+    """Ask pip which dependency versions this release installs today."""
+    with tempfile.TemporaryDirectory() as folder:
+        report = Path(folder) / "report.json"
+        subprocess.run(
+            [
+                sys.executable, "-m", "pip", "install", "--quiet", "--dry-run",
+                "--ignore-installed", "--report", str(report), f"{PACKAGE}=={version}",
+            ],
+            check=True,
+        )
+        installed = json.loads(report.read_text(encoding="utf-8"))["install"]
+    found = [(item["metadata"]["name"], item["metadata"]["version"]) for item in installed]
+    return sorted((name, number) for name, number in found if name != PACKAGE)
+
+
+def update_formula(version: str, release: dict[str, tuple[str, str]]) -> None:
+    """Write the new source URL and one pinned `resource` block per dependency."""
+    url, sha = release["sdist"]
+    blocks = []
+    for name, number in resolve_dependencies(version):
+        source_url, source_sha = fetch_release(name, number)["sdist"]
+        blocks.append(
+            f'  resource "{name}" do\n    url "{source_url}"\n    sha256 "{source_sha}"\n  end\n'
+        )
+    text = FORMULA.read_text(encoding="utf-8")
+    text = re.sub(r'^  url "[^"]+"', f'  url "{url}"', text, count=1, flags=re.MULTILINE)
+    text = re.sub(r'^  sha256 "[^"]+"', f'  sha256 "{sha}"', text, count=1, flags=re.MULTILINE)
+    start = text.index('  depends_on "python@3.13"\n') + len('  depends_on "python@3.13"\n')
+    end = text.index("  def install\n")
+    FORMULA.write_text(
+        text[:start] + "\n" + "\n".join(blocks) + "\n" + text[end:], encoding="utf-8"
+    )
+
+
+def update_scoop(version: str, release: dict[str, tuple[str, str]]) -> None:
+    """Write the version, wheel URL and hash."""
+    manifest = json.loads(SCOOP.read_text(encoding="utf-8"))
     manifest["version"] = version
-    manifest["url"] = wheel_url
-    manifest["hash"] = wheel_sha
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest["url"], manifest["hash"] = release["bdist_wheel"]
+    SCOOP.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Sync PyPI release URLs/SHA256 into packaging/.")
-    parser.add_argument("--version", required=True, help="Published PyPI version (e.g. 1.0.0)")
-    args = parser.parse_args()
-
-    repo_root = Path(__file__).resolve().parent.parent
-    sdist_url, sdist_sha, wheel_url, wheel_sha = fetch_pypi_release_assets(args.version)
-
-    hb_path = repo_root / "packaging" / "homebrew" / "devsweep.rb"
-    scoop_path = repo_root / "packaging" / "scoop" / "devsweep.json"
-
-    update_homebrew_formula(hb_path, sdist_url, sdist_sha)
-    update_scoop_manifest(scoop_path, args.version, wheel_url, wheel_sha)
-
-    print(f"Synced DevSweep v{args.version}:")
-    print(f"  Homebrew sdist sha256: {sdist_sha}")
-    print(f"  Scoop wheel sha256:    {wheel_sha}")
+    """Parse arguments and update both files."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True, help="A version that is on PyPI")
+    version = parser.parse_args().version
+    release = fetch_release(PACKAGE, version)
+    update_scoop(version, release)
+    update_formula(version, release)
+    print(f"Scoop and Homebrew now install {PACKAGE} {version}.")
 
 
 if __name__ == "__main__":

@@ -2,10 +2,10 @@
 
 import os
 import shutil
-import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,7 +16,9 @@ from devsweep.ignore import (
     build_ignore_matcher,
 )
 from devsweep.models import CustomRule, FolderType, ScanResult, ScanSummary
+from devsweep.rebuild import describe_rebuild
 from devsweep.risk import classify_folder_risk
+from devsweep.safety import HOLD_DIR_NAME, find_lock_reason, iter_files, locked_location, run_git
 from devsweep.utils import is_entry_link, is_path_junction, resolve_user_path, to_extended_path
 
 DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(DEFAULT_IGNORE_PATTERNS)
@@ -107,38 +109,55 @@ _ALWAYS_MARKER_REQUIRED: dict[str, tuple[FolderType, tuple[str, ...]]] = {
     ".godot": (FolderType.GODOT, ("project.godot",)),
 }
 
-# Optional marker rules used to compute `marker_verified` and enforce `--strict-markers`.
+_NODE_MARKERS: tuple[str, ...] = ("package.json", "deno.json", "deno.jsonc")
+_GRADLE_MARKERS: tuple[str, ...] = (
+    "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew",
+)
+
+# Files that must sit next to a folder before DevSweep believes the name. Without them the folder is
+# only listed with `--no-strict-markers`, as CAUTION. `~/.gradle`, `~/.expo` and `~/.serverless`, for
+# example, hold credentials and are nobody's project cache.
 _PROJECT_MARKERS_BY_NAME: dict[str, tuple[str, ...]] = {
+    "node_modules": _NODE_MARKERS,
+    ".next": _NODE_MARKERS,
+    ".nuxt": _NODE_MARKERS,
+    ".svelte-kit": _NODE_MARKERS,
+    ".astro": _NODE_MARKERS,
+    ".vite": _NODE_MARKERS,
+    ".angular": (*_NODE_MARKERS, "angular.json"),
+    ".expo": _NODE_MARKERS,
+    ".nx": (*_NODE_MARKERS, "nx.json"),
+    ".docusaurus": _NODE_MARKERS,
+    ".turbo": _NODE_MARKERS,
+    ".parcel-cache": _NODE_MARKERS,
+    "storybook-static": _NODE_MARKERS,
+    "playwright-report": (*_NODE_MARKERS, "playwright.config.*", "pyproject.toml", "pytest.ini"),
+    "test-results": (*_NODE_MARKERS, "playwright.config.*", "pyproject.toml", "pytest.ini"),
     "target": ("Cargo.toml", "pom.xml", "build.sbt"),
     "build": (
-        "package.json",
-        "pyproject.toml",
-        "setup.py",
-        "build.gradle",
-        "build.gradle.kts",
-        "CMakeLists.txt",
-        "Makefile",
-        "pubspec.yaml",
-        "tsconfig.json",
+        "package.json", "pyproject.toml", "setup.py", "CMakeLists.txt", "Makefile", "meson.build",
+        "pubspec.yaml", "tsconfig.json", *_GRADLE_MARKERS,
     ),
     "dist": ("package.json", "pyproject.toml", "setup.py", "tsconfig.json", "Cargo.toml"),
     "coverage": (
-        "package.json",
-        "pyproject.toml",
-        "pytest.ini",
-        "setup.cfg",
-        "jest.config.*",
-        "vitest.config.*",
+        "package.json", "pyproject.toml", "pytest.ini", "setup.cfg", "setup.py", "jest.config.*",
+        "vitest.config.*", "pubspec.yaml", "Gemfile", "composer.json",
     ),
-    "bin": ("*.csproj", "*.fsproj", "*.vbproj"),
-    "obj": ("*.csproj", "*.fsproj", "*.vbproj"),
-    "out": ("next.config.*", "package.json", "tsconfig.json"),
-    "zig-out": ("build.zig",),
-    "_build": ("mix.exs",),
-    "deps": ("mix.exs",),
-    "Pods": ("Podfile",),
-    ".godot": ("project.godot",),
+    ".gradle": _GRADLE_MARKERS,
+    ".tox": ("tox.ini", "pyproject.toml", "setup.cfg", "setup.py"),
+    ".nox": ("noxfile.py",),
+    ".dart_tool": ("pubspec.yaml",),
+    ".terraform": ("*.tf", "*.tf.json", "terragrunt.hcl"),
+    ".zig-cache": ("build.zig",),
+    ".stack-work": ("stack.yaml", "package.yaml", "*.cabal"),
+    "dist-newstyle": ("*.cabal", "cabal.project"),
+    "cdk.out": ("cdk.json",),
+    ".aws-sam": ("template.yaml", "template.yml", "samconfig.toml"),
+    ".serverless": ("serverless.*",),
+    **{name: markers for name, (_, markers) in _ALWAYS_MARKER_REQUIRED.items()},
 }
+
+ARTIFACT_NAMES: frozenset[str] = frozenset({*_CLEANABLE_FOLDER_MAP, *_ALWAYS_MARKER_REQUIRED})
 
 # Generic directory names checked against Git tracked files so source folders are never deleted.
 _GIT_GUARD_SENSITIVE_NAMES: frozenset[str] = frozenset({
@@ -328,6 +347,8 @@ def is_active_virtualenv(path: Path, active_venvs: Sequence[Path] | None = None)
     return False
 
 
+_VENV_NAMES: frozenset[str] = frozenset({".venv", "venv"})
+
 _VENV_MARKERS: tuple[tuple[str, ...], ...] = (
     ("pyvenv.cfg",),
     ("Scripts", "python.exe"),
@@ -418,26 +439,16 @@ def has_git_tracked_files(
     """Return True if `folder` lies inside a Git repository and contains git-tracked files."""
     cache = git_root_cache if git_root_cache is not None else {}
     git_root = _find_git_root(folder, cache)
-    if git_root is None or shutil.which("git") is None:
+    if git_root is None:
         return False
-
     try:
         rel_posix = folder.resolve().relative_to(git_root.resolve()).as_posix()
     except (ValueError, OSError):
         return False
 
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(git_root), "ls-files", "--", rel_posix],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=2,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-
-    return completed.returncode == 0 and bool(completed.stdout.strip())
+    # Without an answer from Git, assume the folder is source code.
+    completed = run_git(git_root, "ls-files", "--", rel_posix)
+    return completed is None or completed.returncode != 0 or bool(completed.stdout.strip())
 
 
 def is_git_repo_dirty(
@@ -456,54 +467,38 @@ def is_git_repo_dirty(
     if root_key in d_cache:
         return d_cache[root_key]
 
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(git_root), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=2,
-        )
-        dirty = completed.returncode == 0 and bool(completed.stdout.strip())
-    except (subprocess.TimeoutExpired, OSError):
-        dirty = False
+    completed = run_git(git_root, "status", "--porcelain")
+    dirty = completed is None or completed.returncode != 0 or bool(completed.stdout.strip())
 
     d_cache[root_key] = dirty
     return dirty
 
 
-def _get_project_activity_time(folder: Path, fallback_mtime: float) -> datetime:
-    """Estimate when the parent project was last touched using git index or sibling files."""
-    parent = folder.parent
-    latest = fallback_mtime
+def _find_project_root(folder: Path, git_root: Path | None) -> Path:
+    """The repository when there is one: a workspace is busy when any of its packages is."""
+    return git_root if git_root is not None else folder.parent
 
-    for git_hint in (parent / ".git" / "index", parent / ".git" / "HEAD"):
+
+def _latest_project_activity(project: Path) -> float:
+    """Newest modification time among the project's own files, at any depth, artifacts excluded."""
+    latest = 0.0
+    for git_hint in (project / ".git" / "index", project / ".git" / "HEAD"):
         try:
-            if git_hint.is_file():
-                latest = max(latest, git_hint.stat().st_mtime)
+            latest = max(latest, git_hint.stat().st_mtime)
         except OSError:
-            pass
-
-    try:
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                if is_entry_link(entry):
-                    continue
-                try:
-                    if entry.is_file(follow_symlinks=False):
-                        latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
-                except OSError:
-                    continue
-    except OSError:
-        pass
-
-    return datetime.fromtimestamp(latest, tz=timezone.utc)
+            continue
+    for entry in iter_files(project, skip_dirs=ARTIFACT_NAMES | {".git"}):
+        try:
+            latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
+        except OSError:
+            continue
+    return latest
 
 
 def classify_folder(
     path: Path,
     *,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     custom_rules: Sequence[CustomRule] = (),
 ) -> FolderType | str | None:
     """Return the FolderType (or custom rule label) for a cleanable directory, else None."""
@@ -517,6 +512,9 @@ def classify_folder(
     if name in _ALWAYS_MARKER_REQUIRED:
         folder_type, markers = _ALWAYS_MARKER_REQUIRED[name]
         return folder_type if has_sibling_marker(path, markers) else None
+
+    if name in _VENV_NAMES and not _has_virtualenv_marker(path):
+        return None
 
     if name in _CLEANABLE_FOLDER_MAP:
         if (
@@ -541,7 +539,7 @@ def classify_folder(
 def _classify_dir_entry(
     entry: os.DirEntry[str],
     *,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     custom_rules: Sequence[CustomRule] = (),
 ) -> tuple[FolderType | str | None, bool]:
     """Fast-path classification returning (folder_type, marker_verified)."""
@@ -552,6 +550,9 @@ def _classify_dir_entry(
         folder_type, markers = _ALWAYS_MARKER_REQUIRED[name]
         if has_sibling_marker(entry_path, markers):
             return folder_type, True
+        return None, False
+
+    if name in _VENV_NAMES and not _has_virtualenv_marker(entry_path):
         return None, False
 
     folder_type_opt = _CLEANABLE_FOLDER_MAP.get(name)
@@ -575,52 +576,71 @@ def _classify_dir_entry(
 def is_cleanable_folder(
     path: Path,
     *,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     custom_rules: Sequence[CustomRule] = (),
 ) -> bool:
     """Return True if path is a recognized cleanable developer directory."""
     return classify_folder(path, strict_markers=strict_markers, custom_rules=custom_rules) is not None
 
 
-def _calculate_dir_size_str(
-    path_str: str,
-    seen_inodes: set[tuple[int, int]] | None = None,
-) -> int | None:
-    """Calculate directory byte size with Windows long-path safety and hardlink dedup."""
-    inodes = seen_inodes if seen_inodes is not None else set()
-    scan_target = to_extended_path(path_str)
-    total_size = 0
-    try:
-        with os.scandir(scan_target) as entries:
-            for entry in entries:
-                if is_entry_link(entry):
-                    continue
-                try:
-                    if entry.is_file(follow_symlinks=False):
+@dataclass(slots=True)
+class DirSize:
+    """`apparent` counts every distinct file; `reclaimable` leaves out files linked from elsewhere."""
+
+    apparent: int = 0
+    reclaimable: int = 0
+
+
+def measure_dir(path: Path | str) -> DirSize | None:
+    """Measure a directory, or return None when it cannot be read at all.
+
+    pnpm, uv and Bun hard-link packages out of a shared store. Deleting one of those links frees
+    nothing, so such a file only counts as reclaimable when every link to it is inside `path`.
+    """
+    size = DirSize()
+    links: dict[tuple[int, int], tuple[int, int, int]] = {}  # inode -> links seen, links total, bytes
+
+    def visit(directory: str) -> bool:
+        try:
+            with os.scandir(to_extended_path(directory)) as entries:
+                for entry in entries:
+                    if is_entry_link(entry):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            visit(entry.path)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
                         st = entry.stat(follow_symlinks=False)
-                        if st.st_ino == 0 and (os.name == "nt"):
-                            st = os.lstat(entry.path)
-                        if st.st_nlink > 1 and st.st_ino != 0:
-                            inode_key = (st.st_dev, st.st_ino)
-                            if inode_key in inodes:
-                                continue
-                            inodes.add(inode_key)
-                        total_size += st.st_size
-                    elif entry.is_dir(follow_symlinks=False):
-                        sub_size = _calculate_dir_size_str(entry.path, inodes)
-                        if sub_size is not None:
-                            total_size += sub_size
-                except (PermissionError, OSError):
-                    continue
-    except (PermissionError, OSError):
+                        if st.st_ino == 0 and os.name == "nt":
+                            st = os.lstat(entry.path)  # DirEntry leaves link data out on Windows
+                    except OSError:
+                        continue
+                    if st.st_nlink > 1 and st.st_ino != 0:
+                        key = (st.st_dev, st.st_ino)
+                        seen = links[key][0] if key in links else 0
+                        links[key] = (seen + 1, st.st_nlink, st.st_size)
+                    else:
+                        size.apparent += st.st_size
+                        size.reclaimable += st.st_size
+        except OSError:
+            return False
+        return True
+
+    if not visit(os.fspath(path)):
         return None
-    return total_size
+    for seen, total, file_size in links.values():
+        size.apparent += file_size
+        if seen >= total:
+            size.reclaimable += file_size
+    return size
 
 
 def calculate_dir_size(path: Path) -> int:
-    """Recursively calculate total byte size of a directory, skipping unreadable entries."""
-    size = _calculate_dir_size_str(os.fspath(path), set())
-    return 0 if size is None else size
+    """Return the bytes deleting `path` would give back, skipping unreadable entries."""
+    size = measure_dir(path)
+    return 0 if size is None else size.reclaimable
 
 
 _Candidate = tuple[Path, FolderType | str, float, bool]
@@ -649,7 +669,7 @@ def _walk_candidates(
     skipped_active_venvs: list[Path] | None = None,
     skipped_dirty: list[Path] | None = None,
     allowed_types: set[FolderType] | None = None,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     skip_git_tracked: bool = True,
     skip_active_venv: bool = True,
     skip_dirty: bool = False,
@@ -657,6 +677,8 @@ def _walk_candidates(
     active_venvs: Sequence[Path] = (),
     git_root_cache: dict[str, Path | None] | None = None,
     dirty_cache: dict[str, bool] | None = None,
+    skipped_locked: list[tuple[Path, str]] | None = None,
+    skip_locked: bool = True,
 ) -> None:
     """Walk directories in streaming scandir passes to collect candidate cleanable folders."""
     if max_depth is not None and depth >= max_depth:
@@ -673,9 +695,14 @@ def _walk_candidates(
                         continue
 
                     name = entry.name
+                    if name in {HOLD_DIR_NAME, ".devsweep"}:
+                        continue  # Already cleaned, waiting for undo or purge.
                     rel_posix = f"{rel_prefix}/{name}" if rel_prefix else name
 
                     if matcher.is_ignored(rel_posix, is_dir=True):
+                        continue
+                    # The root was checked in full; from there on the last few names are enough.
+                    if skip_locked and locked_location(Path(*Path(entry.path).parts[-3:])) is not None:
                         continue
 
                     folder_type, marker_verified = _classify_dir_entry(
@@ -721,6 +748,8 @@ def _walk_candidates(
                                 active_venvs=active_venvs,
                                 git_root_cache=git_root_cache,
                                 dirty_cache=dirty_cache,
+                                skipped_locked=skipped_locked,
+                                skip_locked=skip_locked,
                             )
                             continue
 
@@ -731,9 +760,26 @@ def _walk_candidates(
                                 skipped_dirty.append(entry_path)
                             continue
 
-                        if _matches_allowed_types(folder_type, allowed_types):
-                            mtime = entry.stat(follow_symlinks=False).st_mtime
-                            candidates.append((entry_path, folder_type, mtime, marker_verified))
+                        if not _matches_allowed_types(folder_type, allowed_types):
+                            continue
+
+                        if skip_locked and not str(folder_type).startswith("custom:"):
+                            cache = git_root_cache if git_root_cache is not None else {}
+                            lock_reason = find_lock_reason(
+                                entry_path,
+                                # Asking for tracked folders already means "not in .gitignore".
+                                git_root=(
+                                    _find_git_root(entry_path, cache) if skip_git_tracked else None
+                                ),
+                                artifact_names=ARTIFACT_NAMES,
+                            )
+                            if lock_reason is not None:
+                                if skipped_locked is not None:
+                                    skipped_locked.append((entry_path, lock_reason))
+                                continue
+
+                        mtime = entry.stat(follow_symlinks=False).st_mtime
+                        candidates.append((entry_path, folder_type, mtime, marker_verified))
                         continue
 
                     _walk_candidates(
@@ -756,6 +802,8 @@ def _walk_candidates(
                         active_venvs=active_venvs,
                         git_root_cache=git_root_cache,
                         dirty_cache=dirty_cache,
+                        skipped_locked=skipped_locked,
+                        skip_locked=skip_locked,
                     )
                 except (PermissionError, OSError) as exc:
                     if skipped_errors is not None:
@@ -769,15 +817,21 @@ def _walk_candidates(
 def _measure_candidate(
     candidate: _Candidate,
     custom_rules: Sequence[CustomRule] = (),
+    activity_by_project: dict[Path, float] | None = None,
 ) -> tuple[ScanResult | None, tuple[Path, str] | None]:
     """Compute byte size, activity timestamp, risk tier, and in-use status for one candidate."""
     folder_path, folder_type, mtime, marker_verified = candidate
-    dir_size = _calculate_dir_size_str(os.fspath(folder_path), set())
+    dir_size = measure_dir(folder_path)
     if dir_size is None:
         return None, (folder_path, "Permission denied")
 
     folder_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
-    project_dt = _get_project_activity_time(folder_path, mtime)
+    project = _find_project_root(folder_path, _find_git_root(folder_path, {}))
+    activity = activity_by_project if activity_by_project is not None else {}
+    if project not in activity:
+        activity[project] = _latest_project_activity(project)
+    project_dt = datetime.fromtimestamp(max(mtime, activity[project]), tz=timezone.utc)
+    rebuild = describe_rebuild(folder_path, folder_type)
     in_use, in_use_reason = detect_directory_in_use(folder_path)
     assessment = classify_folder_risk(
         folder_type,
@@ -790,7 +844,7 @@ def _measure_candidate(
     return (
         ScanResult(
             path=folder_path,
-            size_bytes=dir_size,
+            size_bytes=dir_size.reclaimable,
             folder_type=folder_type,
             modified_time=folder_dt,
             project_modified_time=project_dt,
@@ -799,6 +853,9 @@ def _measure_candidate(
             risk_reason=assessment.reason,
             in_use=in_use,
             in_use_reason=in_use_reason,
+            apparent_bytes=dir_size.apparent,
+            rebuild_command=rebuild.command,
+            rebuild_note=rebuild.note,
         ),
         None,
     )
@@ -815,8 +872,12 @@ def _measure_candidates(
     if not candidates:
         return []
 
+    activity_by_project: dict[Path, float] = {}
+
     def _measure(cand: _Candidate) -> tuple[ScanResult | None, tuple[Path, str] | None]:
-        return _measure_candidate(cand, custom_rules=custom_rules)
+        return _measure_candidate(
+            cand, custom_rules=custom_rules, activity_by_project=activity_by_project
+        )
 
     results: list[ScanResult] = []
     if parallel and len(candidates) > 1:
@@ -912,7 +973,7 @@ def scan_directory(
     ignore_matcher: IgnoreMatcher | None = None,
     extra_default_ignores: Sequence[str] = (),
     folder_types: set[FolderType] | None = None,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     skip_git_tracked: bool = True,
     skip_active_venv: bool = True,
     skip_dirty: bool = False,
@@ -920,6 +981,8 @@ def scan_directory(
     skipped_tracked: list[Path] | None = None,
     skipped_active_venvs: list[Path] | None = None,
     skipped_dirty: list[Path] | None = None,
+    skipped_locked: list[tuple[Path, str]] | None = None,
+    skip_locked: bool = True,
     parallel: bool = True,
 ) -> list[ScanResult]:
     """Scan a single directory recursively for cleanable developer folders."""
@@ -946,6 +1009,13 @@ def scan_directory(
     dirty_cache: dict[str, bool] = {}
     active_venvs = get_active_venv_paths() if skip_active_venv else []
 
+    if skip_locked:
+        root_lock = locked_location(target.resolve())
+        if root_lock is not None:
+            if skipped_locked is not None:
+                skipped_locked.append((target, root_lock))
+            return []
+
     _walk_candidates(
         os.fspath(target),
         "",
@@ -966,6 +1036,8 @@ def scan_directory(
         active_venvs=active_venvs,
         git_root_cache=git_root_cache,
         dirty_cache=dirty_cache,
+        skipped_locked=skipped_locked,
+        skip_locked=skip_locked,
     )
 
     results = _measure_candidates(
@@ -989,7 +1061,7 @@ def scan_paths(
     home_dir: Path | None = None,
     on_root_progress: Callable[[Path, int, int], None] | None = None,
     folder_types: set[FolderType] | None = None,
-    strict_markers: bool = False,
+    strict_markers: bool = True,
     skip_git_tracked: bool = True,
     skip_active_venv: bool = True,
     skip_dirty: bool = False,
@@ -997,6 +1069,8 @@ def scan_paths(
     skipped_tracked: list[Path] | None = None,
     skipped_active_venvs: list[Path] | None = None,
     skipped_dirty: list[Path] | None = None,
+    skipped_locked: list[tuple[Path, str]] | None = None,
+    skip_locked: bool = True,
     parallel: bool = True,
 ) -> list[ScanResult]:
     """Scan multiple root paths and deduplicate discovered cleanable folders."""
@@ -1059,6 +1133,8 @@ def scan_paths(
             skipped_tracked=skipped_tracked,
             skipped_active_venvs=skipped_active_venvs,
             skipped_dirty=skipped_dirty,
+            skipped_locked=skipped_locked,
+            skip_locked=skip_locked,
             parallel=parallel,
         ):
             norm_key = os.path.normcase(str(item.path.resolve()))

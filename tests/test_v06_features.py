@@ -19,6 +19,7 @@ from devsweep.scanner import classify_folder
 runner = CliRunner()
 
 
+@pytest.mark.bare_names
 def test_summary_only_and_exclude_type_cli(tmp_path: Path) -> None:
     """Verify `--summary-only` hides the table and `--exclude-type` omits specified categories."""
     nm = tmp_path / "web" / "node_modules"
@@ -40,6 +41,7 @@ def test_summary_only_and_exclude_type_cli(tmp_path: Path) -> None:
     assert payload["items"][0]["folder_type"] == "node_modules"
 
 
+@pytest.mark.bare_names
 def test_vite_and_expo_cache_detection(tmp_path: Path) -> None:
     """Verify `.vite` and `.expo` directories are detected cleanly."""
     vite_dir = tmp_path / "frontend" / ".vite"
@@ -51,6 +53,7 @@ def test_vite_and_expo_cache_detection(tmp_path: Path) -> None:
     assert classify_folder(expo_dir) == FolderType.EXPO
 
 
+@pytest.mark.bare_names
 def test_unified_output_json_for_audit_docker_and_global(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -93,6 +96,7 @@ def test_unified_output_json_for_audit_docker_and_global(
     assert "--output requires --json" in bad_res.stdout
 
 
+@pytest.mark.bare_names
 def test_config_init_and_show_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify `devsweep config init` creates devsweep.toml and `devsweep config show` reads it."""
     monkeypatch.chdir(tmp_path)
@@ -113,5 +117,5 @@ def test_config_init_and_show_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     show_res = runner.invoke(app, ["config", "show", "--no-color"])
     assert show_res.exit_code == 0
-    assert "trash:                 True" in show_res.stdout
+    assert "trash:                 False" in show_res.stdout
     assert "older_than:            30d" in show_res.stdout

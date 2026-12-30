@@ -1,0 +1,40 @@
+name: Scoop & Homebrew
+
+# Installs the published release the way users do. Runs when a manifest changes.
+on:
+  pull_request:
+    paths: ["bucket/**", "Formula/**", ".github/workflows/packaging.yml"]
+  push:
+    branches: [main]
+    paths: ["bucket/**", "Formula/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod get.scoop.sh -OutFile install.ps1
+          ./install.ps1 -RunAsAdmin
+          $env:PATH = "$HOME\scoop\shims;$env:PATH"
+          scoop install .\bucket\devsweep.json
+          devsweep --version
+          devsweep scan . --quiet
+
+  homebrew:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with Homebrew
+        run: |
+          brew tap-new local/devsweep
+          cp Formula/devsweep.rb "$(brew --repository)/Library/Taps/local/homebrew-devsweep/Formula/"
+          brew install --build-from-source local/devsweep/devsweep
+          brew test local/devsweep/devsweep
+          devsweep scan . --quiet

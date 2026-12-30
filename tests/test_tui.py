@@ -104,7 +104,7 @@ def test_tui_render_and_run_selector_with_mock_keys(
     console.print(render_tui(state))
     rendered = buf.getvalue()
     assert "DevSweep Interactive TUI" in rendered
-    assert "TRASH (recoverable)" in rendered
+    assert "REVERSIBLE" in rendered
     assert "rust_app" in rendered
 
     keys = iter(["SPACE", "t", "ENTER"])
@@ -120,6 +120,7 @@ def test_tui_render_and_run_selector_with_mock_keys(
     assert cancelled == []
 
 
+@pytest.mark.bare_names
 def test_cli_tui_command_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify `devsweep tui --dry-run` works end-to-end."""
     nm = tmp_path / "web" / "node_modules"

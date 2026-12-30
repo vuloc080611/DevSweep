@@ -59,7 +59,7 @@ devsweep.record_audit_snapshot(current)
 
 ## 3. Safe Cleanup & Transaction History
 
-Always preview with `dry_run=True` first, and prefer `use_trash=True` for reversible deletion:
+`delete_folders` moves folders to the holding area unless you say otherwise, so you can put them back. Pass `mode=devsweep.CleanMode.TRASH` or `CleanMode.PERMANENT` to change that. Every path passes the same checks as in `devsweep clean`; a folder that fails one ends up in `result.skipped` with the reason.
 
 ```python
 from pathlib import Path
@@ -68,13 +68,20 @@ import devsweep
 items = devsweep.scan_paths([Path("~/projects").expanduser()])
 safe_paths = [i.path for i in devsweep.filter_by_max_risk(items, devsweep.RiskLevel.SAFE)]
 
-# Dry-run preview
-preview = devsweep.delete_folders(safe_paths, dry_run=True, use_trash=True)
-print("Status:", preview.status, "Would free:", preview.freed_bytes)
+preview = devsweep.delete_folders(safe_paths, dry_run=True)
+print("Would move:", len(preview.skipped))
+
+result = devsweep.delete_folders(safe_paths, allowed_roots=[Path("~/projects").expanduser()])
+print("Moved aside:", result.freed_bytes, "bytes as", result.hold_id)
+
+hold = devsweep.find_hold(result.hold_id)
+if hold is not None:
+    devsweep.restore_hold(hold)      # put everything back, or
+    # devsweep.purge_holds([hold])   # delete it and measure the space
 
 # Inspect previous cleanup transactions
 for entry in devsweep.load_history()[:5]:
-    print(entry["id"], entry["status"], entry["reclaimed_bytes"])
+    print(entry.cleanup_id, entry.status, entry.freed_bytes)
 ```
 
 ---
@@ -89,6 +96,10 @@ import devsweep
 rule = devsweep.explain_directory_rule("node_modules")
 if rule is not None:
     print(rule.name, rule.risk_level.value, rule.risk_reason)
+
+# Ask about one real folder: same checks as a scan
+verdict = devsweep.explain_path(Path("web/dist"))
+print(verdict.headline, *verdict.details, sep="\n")
 
 # Generate a safe, read-only OS schedule snippet (never deletes files)
 platform_name, snippet = devsweep.generate_schedule_snippet(

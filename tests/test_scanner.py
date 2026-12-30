@@ -94,6 +94,7 @@ def test_calculate_dir_size_handles_permission_error(
         (".ruff_cache", FolderType.RUFF_CACHE),
     ],
 )
+@pytest.mark.bare_names
 def test_classify_and_is_cleanable_all_folder_types(
     tmp_path: Path, folder_name: str, expected_type: FolderType
 ) -> None:
@@ -148,6 +149,7 @@ def test_scan_directory_empty(tmp_path: Path) -> None:
     assert scan_directory(tmp_path) == []
 
 
+@pytest.mark.bare_names
 def test_scan_directory_filters_and_prunes_cleanable_folders(tmp_path: Path) -> None:
     """Verify scanner returns only cleanable folders and avoids nested double-counting."""
     js_app = tmp_path / "web_app"
@@ -195,6 +197,7 @@ def test_scan_directory_filters_and_prunes_cleanable_folders(tmp_path: Path) -> 
         assert item.modified_time.tzinfo == timezone.utc
 
 
+@pytest.mark.bare_names
 def test_scan_directory_skips_unreadable_subdirectory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,11 +250,12 @@ def test_calculate_total_size_and_summary(tmp_path: Path) -> None:
     assert summary.items == items
 
 
+@pytest.mark.bare_names
 def test_scan_directory_ignores_vcs_and_ide_folders_by_default(tmp_path: Path) -> None:
     """Verify .git, .idea, and .vscode subtrees are skipped by default."""
     (tmp_path / ".git" / "node_modules").mkdir(parents=True)
-    (tmp_path / ".idea" / "dist").mkdir(parents=True)
-    (tmp_path / ".vscode" / "build").mkdir(parents=True)
+    (tmp_path / ".idea" / "node_modules").mkdir(parents=True)
+    (tmp_path / ".vscode" / "node_modules").mkdir(parents=True)
     app_nm = tmp_path / "app" / "node_modules"
     app_nm.mkdir(parents=True)
 
@@ -262,6 +266,7 @@ def test_scan_directory_ignores_vcs_and_ide_folders_by_default(tmp_path: Path) -
     assert len(unfiltered) == 4
 
 
+@pytest.mark.bare_names
 def test_scan_directory_max_depth(tmp_path: Path) -> None:
     """Verify max_depth limits directory recursion cleanly."""
     d1 = tmp_path / "dist"
@@ -280,6 +285,7 @@ def test_scan_directory_max_depth(tmp_path: Path) -> None:
         scan_directory(tmp_path, max_depth=-1)
 
 
+@pytest.mark.bare_names
 def test_scan_directory_exclude_patterns(tmp_path: Path) -> None:
     """Verify --exclude style patterns prune by folder name and relative path."""
     keep_nm = tmp_path / "app" / "node_modules"
@@ -299,6 +305,7 @@ def test_scan_directory_exclude_patterns(tmp_path: Path) -> None:
     assert {r.path for r in results} == {keep_nm, keep_build}
 
 
+@pytest.mark.bare_names
 def test_scan_paths_multiple_roots_and_deduplication(tmp_path: Path) -> None:
     """Verify scan_paths combines multiple roots and deduplicates overlapping hits."""
     root_a = tmp_path / "work_a"
@@ -314,6 +321,7 @@ def test_scan_paths_multiple_roots_and_deduplication(tmp_path: Path) -> None:
     assert {r.path for r in results} == {nm_a, dist_sub, venv_b}
 
 
+@pytest.mark.bare_names
 def test_smart_home_scan_prefers_project_dirs_and_skips_os_dirs(tmp_path: Path) -> None:
     """Verify smart home discovery targets common project folders and skips AppData."""
     fake_home = tmp_path / "home"
@@ -337,6 +345,7 @@ def test_smart_home_scan_prefers_project_dirs_and_skips_os_dirs(tmp_path: Path) 
     assert [r.path for r in excluded_ws] == [proj_nm]
 
 
+@pytest.mark.bare_names
 def test_smart_home_fallback_skips_heavy_os_directories(tmp_path: Path) -> None:
     """Verify home fallback still excludes AppData/Library when no common dirs exist."""
     fake_home = tmp_path / "bare_home"
@@ -353,6 +362,7 @@ def test_smart_home_fallback_skips_heavy_os_directories(tmp_path: Path) -> None:
     assert [r.path for r in results] == [custom_dist]
 
 
+@pytest.mark.bare_names
 def test_scan_directory_detects_additional_cache_dirs(tmp_path: Path) -> None:
     """Verify .gradle, .turbo, .parcel-cache, .mypy_cache, and .ruff_cache are scanned."""
     targets = {
@@ -394,6 +404,7 @@ def test_parse_folder_types_supports_aliases_commas_and_rejects_invalid() -> Non
         parse_folder_types(["node_modules", "not_a_real_type"])
 
 
+@pytest.mark.bare_names
 def test_scan_directory_filters_by_folder_types_and_preserves_pruning(tmp_path: Path) -> None:
     """Verify folder_types filter returns only matching types without descending into skipped ones."""
     nm = tmp_path / "web" / "node_modules"

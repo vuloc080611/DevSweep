@@ -109,6 +109,7 @@ def test_audit_snapshot_persistence_and_comparison(
     assert format_signed_delta(-1024).startswith("-")
 
 
+@pytest.mark.bare_names
 def test_cli_audit_compare_and_disk_health_overview(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

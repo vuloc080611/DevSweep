@@ -85,6 +85,7 @@ def test_ignore_matcher_three_tier_precedence() -> None:
     assert matcher.is_ignored("custom_cli") is True
 
 
+@pytest.mark.bare_names
 def test_scan_directory_auto_loads_devsweepignore(tmp_path: Path) -> None:
     """Verify scan_directory automatically applies `.devsweepignore` in scan root."""
     (tmp_path / ".devsweepignore").write_text(
@@ -113,6 +114,7 @@ def test_scan_directory_auto_loads_devsweepignore(tmp_path: Path) -> None:
     assert {r.path for r in cli_override} == {app_dist}
 
 
+@pytest.mark.bare_names
 def test_custom_ignore_file_and_errors(tmp_path: Path) -> None:
     """Verify `--ignore-file` overrides auto-discovered `.devsweepignore` and errors cleanly."""
     (tmp_path / ".devsweepignore").write_text("app_a/\n", encoding="utf-8")
@@ -139,6 +141,7 @@ def test_custom_ignore_file_and_errors(tmp_path: Path) -> None:
         load_ignore_file(tmp_path)
 
 
+@pytest.mark.bare_names
 def test_build_ignore_matcher_cwd_and_smart_home_ignore(tmp_path: Path) -> None:
     """Verify nested CWD `.devsweepignore` and home `.devsweepignore` work with scan_paths."""
     fake_home = tmp_path / "home"
@@ -157,6 +160,7 @@ def test_build_ignore_matcher_cwd_and_smart_home_ignore(tmp_path: Path) -> None:
     assert matcher.is_ignored("Desktop") is True
 
 
+@pytest.mark.bare_names
 def test_cli_ignore_file_option(tmp_path: Path) -> None:
     """Verify CLI `--ignore-file` works for scan/clean and reports missing files cleanly."""
     custom_file = tmp_path / "my.ignore"

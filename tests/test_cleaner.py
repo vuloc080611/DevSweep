@@ -40,6 +40,7 @@ def test_is_protected_path_protects_home_and_allows_temp_project(tmp_path: Path)
     assert is_protected_path(nm) is False
 
 
+@pytest.mark.bare_names
 def test_delete_folders_removes_only_selected_cleanable_dirs(tmp_path: Path) -> None:
     """Verify delete_folders removes targeted cleanable dirs and reports freed bytes."""
     src = tmp_path / "project" / "src"
@@ -133,6 +134,7 @@ def test_delete_folders_dry_run_preserves_directories(tmp_path: Path) -> None:
     assert result.freed_bytes == 0
 
 
+@pytest.mark.bare_names
 def test_delete_folders_handles_permission_and_os_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,7 +155,7 @@ def test_delete_folders_handles_permission_and_os_errors(
 
     monkeypatch.setattr(shutil, "rmtree", fake_rmtree)
 
-    result = delete_folders([nm_locked, venv_ok], allowed_roots=[tmp_path])
+    result = delete_folders([nm_locked, venv_ok], allowed_roots=[tmp_path], use_trash=False)
 
     assert nm_locked.exists()
     assert not venv_ok.exists()

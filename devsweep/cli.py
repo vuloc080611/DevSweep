@@ -1,10 +1,7 @@
 """Command-line interface for DevSweep."""
 
-import os
 import shutil
 import sys
-from dataclasses import dataclass
-from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -31,8 +28,23 @@ from devsweep.caches import (
     scan_huggingface_repos,
 )
 from devsweep.cleaner import delete_folders
+from devsweep.cli_ai import ai_app
+from devsweep.cli_common import (
+    choose_mode,
+    emit_report,
+    record_cleanup,
+    resolve_console,
+    resolve_quiet,
+    run_scan,
+    show_safety_notices,
+    stop_if_agent,
+    use_safe_encoding,
+)
+from devsweep.cli_plan import START_PANEL
+from devsweep.cli_plan import register as register_plan_commands
+from devsweep.cli_reclaim import register as register_reclaim
+from devsweep.cli_reclaim import show_home
 from devsweep.config import (
-    DevSweepConfig,
     get_user_config_path,
     load_config,
     validate_config_file,
@@ -63,7 +75,6 @@ from devsweep.display import (
     get_console,
     get_icon,
     global_clean_progress,
-    multi_path_scan_progress,
     scanning_spinner,
     select_docker_interactive,
     select_folders_interactive,
@@ -87,10 +98,6 @@ from devsweep.display import (
     show_protected_named_volumes_notice,
     show_recommendations_panel,
     show_scan_results,
-    show_skipped_active_venv_notice,
-    show_skipped_dirty_notice,
-    show_skipped_tracked_notice,
-    show_smart_home_notice,
     show_stats_panel,
     sort_scan_results,
 )
@@ -110,7 +117,11 @@ from devsweep.history import (
     reset_history,
     summarize_history,
 )
-from devsweep.models import SCHEMA_VERSION, CleanupStatus, ScanResult
+from devsweep.models import (
+    SCHEMA_VERSION,
+    CleanMode,
+    CleanupStatus,
+)
 from devsweep.providers import create_default_registry
 from devsweep.recommend import build_cleanup_recommendations
 from devsweep.reports import (
@@ -125,42 +136,27 @@ from devsweep.reports import (
     format_scan_results_markdown,
     normalize_export_format,
 )
-from devsweep.risk import filter_by_max_risk, parse_risk_level
-from devsweep.rules import explain_directory_rule, list_active_rules
-from devsweep.scanner import (
-    expand_scan_roots,
-    filter_by_max_size,
-    filter_by_min_age,
-    filter_by_min_size,
-    filter_by_protect_recent,
-    filter_out_folder_types,
-    parse_folder_types,
-    scan_paths,
-)
+from devsweep.rules import explain_directory_rule, explain_path, list_active_rules
 from devsweep.schedule import generate_schedule_snippet
 from devsweep.schema import VALID_SCHEMA_TARGETS, get_json_schema
 from devsweep.tui import is_interactive_tty, run_tui_selector, run_universal_tui
-from devsweep.utils import format_size, parse_duration, parse_size, resolve_user_path
+from devsweep.utils import format_size, parse_size, resolve_user_path
 
 _VALID_SORTS = frozenset({"size", "age", "path"})
 
 app = typer.Typer(
     name="devsweep",
-    help=(
-        "Scan and safely clean developer build artifacts, global package & AI caches, "
-        "and unused Docker resources."
-    ),
+    help="Get your drive back without losing work: plan, apply, undo.",
     epilog=(
         "Examples:\n\n"
-        "  devsweep audit ~\n\n"
-        "  devsweep tui --all\n\n"
-        "  devsweep scan . --older-than 30d --format md\n\n"
-        "  devsweep clean ./projects --trash --interactive\n\n"
-        "  devsweep global ollama list\n\n"
-        "  devsweep doctor\n\n"
-        "  devsweep check . --warn-above 2GB --fail"
+        "  devsweep plan ~/projects\n\n"
+        "  devsweep apply\n\n"
+        "  devsweep undo\n\n"
+        "  devsweep ai\n\n"
+        "  devsweep reclaim\n\n"
+        "  devsweep tui --all"
     ),
-    no_args_is_help=True,
+    invoke_without_command=True,
 )
 docker_app = typer.Typer(
     name="docker",
@@ -223,40 +219,9 @@ app.add_typer(docker_app, name="docker")
 app.add_typer(global_app, name="global")
 app.add_typer(config_app, name="config")
 app.add_typer(history_app, name="history")
-
-
-@dataclass(slots=True)
-class _ScanRunOutcome:
-    """Bundled results and safety notices returned by `_run_scan`."""
-
-    expanded_roots: list[Path]
-    single_base: Path | None
-    results: list[ScanResult]
-    sort_by: str
-    skipped_tracked: list[Path]
-    skipped_active_venvs: list[Path]
-    skipped_dirty: list[Path]
-    config: DevSweepConfig
-    include_active_venv: bool
-    include_tracked: bool = False
-
-
-def _emit_report_payload(payload: str, output: Path | None, console: Console) -> None:
-    """Write report payload to `--output` file if given, otherwise echo to stdout."""
-    if output is not None:
-        target = output.expanduser()
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(payload + "\n", encoding="utf-8")
-        except OSError as exc:
-            show_error(
-                f"Failed to write report to {output}: {exc}",
-                console=console,
-                hint="Verify the destination directory is writable.",
-            )
-            raise typer.Exit(code=1) from exc
-        return
-    typer.echo(payload)
+register_plan_commands(app)
+app.add_typer(ai_app, name="ai", rich_help_panel=START_PANEL)
+register_reclaim(app)
 
 
 def _resolve_format(
@@ -285,285 +250,18 @@ def _print_version(console: Console) -> None:
     console.print(text)
 
 
+def _mode_after_tui(mode: CleanMode, reversible: bool) -> CleanMode:
+    """Apply the TUI's reversible/permanent switch to the mode chosen on the command line."""
+    if not reversible:
+        return CleanMode.PERMANENT
+    return CleanMode.HOLD if mode is CleanMode.PERMANENT else mode
+
+
 def _version_callback(value: bool) -> None:
     if value:
         no_color = "--no-color" in sys.argv
         _print_version(get_console(no_color=no_color))
         raise typer.Exit()
-
-
-def _resolve_console(ctx: typer.Context, no_color: bool = False) -> Console:
-    root_no_color = bool(ctx.obj.get("no_color", False)) if ctx.obj else False
-    return get_console(no_color=no_color or root_no_color)
-
-
-def _resolve_quiet(ctx: typer.Context, quiet: bool = False) -> bool:
-    root_quiet = bool(ctx.obj.get("quiet", False)) if ctx.obj else False
-    return quiet or root_quiet
-
-
-def _run_scan(
-    paths: list[Path] | None,
-    max_depth: int | None,
-    exclude: list[str] | None,
-    ignore_file: Path | None,
-    console: Console,
-    *,
-    folder_types: list[str] | None = None,
-    exclude_types: list[str] | None = None,
-    min_size: str | None = None,
-    max_size: str | None = None,
-    max_risk: str | None = None,
-    older_than: str | None = None,
-    protect_recent: str | None = None,
-    sort_by: str | None = None,
-    top: int | None = None,
-    strict_markers: bool | None = None,
-    include_tracked: bool | None = None,
-    include_active_venv: bool | None = None,
-    skip_dirty: bool | None = None,
-    quiet: bool = False,
-) -> _ScanRunOutcome:
-    """Validate targets, apply config defaults & filters, and return scan results."""
-    cfg = load_config()
-    eff_max_depth = max_depth if max_depth is not None else cfg.max_depth
-    eff_exclude = list(cfg.exclude) + list(exclude or ())
-    eff_exclude_types_raw = list(cfg.exclude_types) + list(exclude_types or ())
-    eff_min_size = min_size if min_size is not None else cfg.min_size
-    eff_max_size = max_size if max_size is not None else cfg.max_size
-    eff_max_risk_raw = max_risk if max_risk is not None else cfg.max_risk
-    eff_older_than = older_than if older_than is not None else cfg.older_than
-    eff_protect_recent = protect_recent if protect_recent is not None else cfg.protect_recent
-    eff_sort = (sort_by if sort_by is not None else cfg.sort).lower().strip()
-    eff_strict_markers = strict_markers if strict_markers is not None else cfg.strict_markers
-    eff_include_tracked = include_tracked if include_tracked is not None else cfg.include_tracked
-    eff_include_active_venv = (
-        include_active_venv if include_active_venv is not None else cfg.include_active_venv
-    )
-    eff_skip_dirty = skip_dirty if skip_dirty is not None else cfg.skip_dirty
-
-    if eff_sort not in _VALID_SORTS:
-        show_error(
-            f"Unknown sort mode: {eff_sort!r}.",
-            console=console,
-            hint="Use --sort size, --sort age, or --sort path.",
-        )
-        raise typer.Exit(code=1)
-
-    parsed_max_risk = None
-    if eff_max_risk_raw is not None:
-        try:
-            parsed_max_risk = parse_risk_level(eff_max_risk_raw)
-        except ValueError as exc:
-            show_error(
-                str(exc),
-                console=console,
-                hint="Use --max-risk safe, --max-risk regenerable, or --max-risk caution.",
-            )
-            raise typer.Exit(code=int(ExitCode.USAGE_ERROR)) from exc
-
-    raw_paths = paths if paths else [Path(".")]
-    home_norm = os.path.normcase(str(Path.home().expanduser().resolve()))
-
-    try:
-        parsed_types = parse_folder_types(folder_types)
-        parsed_exclude_types = parse_folder_types(eff_exclude_types_raw or None)
-    except ValueError as exc:
-        show_error(
-            str(exc),
-            console=console,
-            hint="Use repeatable --type / --exclude-type values such as: node_modules, venv, pycache.",
-        )
-        raise typer.Exit(code=1) from exc
-
-    min_size_bytes: int | None = None
-    if eff_min_size is not None:
-        try:
-            min_size_bytes = parse_size(eff_min_size)
-        except ValueError as exc:
-            show_error(
-                str(exc),
-                console=console,
-                hint="Use a number with an optional unit, for example: --min-size 50MB or --min-size 1GB.",
-            )
-            raise typer.Exit(code=1) from exc
-
-    max_size_bytes: int | None = None
-    if eff_max_size is not None:
-        try:
-            max_size_bytes = parse_size(eff_max_size)
-        except ValueError as exc:
-            show_error(
-                str(exc),
-                console=console,
-                hint="Use a number with an optional unit, for example: --max-size 500MB or --max-size 1GB.",
-            )
-            raise typer.Exit(code=1) from exc
-
-    if (
-        min_size_bytes is not None
-        and max_size_bytes is not None
-        and min_size_bytes > max_size_bytes
-    ):
-        show_error(
-            "--min-size cannot be greater than --max-size.",
-            console=console,
-            hint="Provide a range where the minimum is smaller than the maximum, e.g. --min-size 50MB --max-size 500MB.",
-        )
-        raise typer.Exit(code=1)
-
-    min_age: timedelta | None = None
-    if eff_older_than is not None:
-        try:
-            min_age = parse_duration(eff_older_than)
-        except ValueError as exc:
-            show_error(
-                str(exc),
-                console=console,
-                hint="Use a number with a time unit, for example: --older-than 30d, 2w, 3m, or 1y.",
-            )
-            raise typer.Exit(code=1) from exc
-
-    protect_recent_td: timedelta | None = None
-    if eff_protect_recent is not None:
-        try:
-            protect_recent_td = parse_duration(eff_protect_recent)
-        except ValueError as exc:
-            show_error(
-                str(exc),
-                console=console,
-                hint="Use a number with a time unit, for example: --protect-recent 7d or 24h.",
-            )
-            raise typer.Exit(code=1) from exc
-
-    if ignore_file is not None:
-        resolved_ignore = ignore_file.expanduser()
-        if not resolved_ignore.exists():
-            show_error(
-                f"Ignore file does not exist: {ignore_file}",
-                console=console,
-                hint="Verify the path passed to --ignore-file or create a .devsweepignore file.",
-            )
-            raise typer.Exit(code=1)
-        if resolved_ignore.is_dir():
-            show_error(
-                f"Ignore file path is a directory: {ignore_file}",
-                console=console,
-                hint="Pass a file path (for example: --ignore-file .devsweepignore).",
-            )
-            raise typer.Exit(code=1)
-
-    try:
-        expanded_roots, used_common_home = expand_scan_roots(raw_paths, smart_home=True)
-    except (FileNotFoundError, NotADirectoryError) as exc:
-        show_error(
-            str(exc),
-            console=console,
-            hint="Verify that all target paths exist and are directories.",
-        )
-        raise typer.Exit(code=1) from exc
-
-    requested_home = any(
-        os.path.normcase(str(resolve_user_path(p))) == home_norm for p in raw_paths
-    )
-    skipped_tracked: list[Path] = []
-    skipped_active_venvs: list[Path] = []
-    skipped_dirty: list[Path] = []
-    if quiet:
-        results = scan_paths(
-            raw_paths,
-            max_depth=eff_max_depth,
-            exclude_patterns=eff_exclude,
-            ignore_file=ignore_file,
-            smart_home=True,
-            folder_types=parsed_types,
-            strict_markers=eff_strict_markers,
-            skip_git_tracked=not eff_include_tracked,
-            skip_active_venv=not eff_include_active_venv,
-            skip_dirty=eff_skip_dirty,
-            custom_rules=cfg.custom_rules,
-            skipped_tracked=skipped_tracked,
-            skipped_active_venvs=skipped_active_venvs,
-            skipped_dirty=skipped_dirty,
-        )
-    else:
-        if requested_home:
-            show_smart_home_notice(expanded_roots, used_common_home, console=console)
-
-        if len(expanded_roots) > 1:
-            with multi_path_scan_progress(len(expanded_roots), console) as on_root_progress:
-                results = scan_paths(
-                    raw_paths,
-                    max_depth=eff_max_depth,
-                    exclude_patterns=eff_exclude,
-                    ignore_file=ignore_file,
-                    smart_home=True,
-                    on_root_progress=on_root_progress,
-                    folder_types=parsed_types,
-                    strict_markers=eff_strict_markers,
-                    skip_git_tracked=not eff_include_tracked,
-                    skip_active_venv=not eff_include_active_venv,
-                    skip_dirty=eff_skip_dirty,
-                    custom_rules=cfg.custom_rules,
-                    skipped_tracked=skipped_tracked,
-                    skipped_active_venvs=skipped_active_venvs,
-                    skipped_dirty=skipped_dirty,
-                )
-        else:
-            label = expanded_roots[0].name or str(expanded_roots[0])
-            with scanning_spinner(console, message=f"Scanning {label}..."):
-                results = scan_paths(
-                    raw_paths,
-                    max_depth=eff_max_depth,
-                    exclude_patterns=eff_exclude,
-                    ignore_file=ignore_file,
-                    smart_home=True,
-                    folder_types=parsed_types,
-                    strict_markers=eff_strict_markers,
-                    skip_git_tracked=not eff_include_tracked,
-                    skip_active_venv=not eff_include_active_venv,
-                    skip_dirty=eff_skip_dirty,
-                    custom_rules=cfg.custom_rules,
-                    skipped_tracked=skipped_tracked,
-                    skipped_active_venvs=skipped_active_venvs,
-                    skipped_dirty=skipped_dirty,
-                )
-
-    results = filter_out_folder_types(results, parsed_exclude_types)
-    results = filter_by_min_size(results, min_size_bytes)
-    results = filter_by_max_size(results, max_size_bytes)
-    results = filter_by_min_age(results, min_age)
-    results = filter_by_protect_recent(results, protect_recent_td)
-    if parsed_max_risk is not None:
-        results = filter_by_max_risk(results, parsed_max_risk)
-    results = sort_scan_results(results, sort_by=eff_sort)
-    if top is not None and top > 0:
-        results = results[:top]
-
-    single_base = expanded_roots[0] if len(expanded_roots) == 1 else None
-    return _ScanRunOutcome(
-        expanded_roots=expanded_roots,
-        single_base=single_base,
-        results=results,
-        sort_by=eff_sort,
-        skipped_tracked=skipped_tracked,
-        skipped_active_venvs=skipped_active_venvs,
-        skipped_dirty=skipped_dirty,
-        config=cfg,
-        include_active_venv=eff_include_active_venv,
-        include_tracked=eff_include_tracked,
-    )
-
-
-def _show_safety_notices(outcome: _ScanRunOutcome, console: Console, *, quiet: bool = False) -> None:
-    if quiet:
-        return
-    if outcome.skipped_tracked:
-        show_skipped_tracked_notice(outcome.skipped_tracked, console=console)
-    if outcome.skipped_active_venvs:
-        show_skipped_active_venv_notice(outcome.skipped_active_venvs, console=console)
-    if outcome.skipped_dirty:
-        show_skipped_dirty_notice(outcome.skipped_dirty, console=console)
 
 
 @app.callback()
@@ -588,11 +286,14 @@ def main(
         typer.Option("--quiet", "-q", help="Suppress progress spinners and informational notices."),
     ] = False,
 ) -> None:
-    """DevSweep CLI entrypoint."""
+    """Get your drive back without losing work: plan, apply, undo."""
     _ = show_version
+    use_safe_encoding()
     ctx.ensure_object(dict)
     ctx.obj["no_color"] = no_color
     ctx.obj["quiet"] = quiet
+    if ctx.invoked_subcommand is None:
+        show_home(get_console(no_color=no_color))
 
 
 @app.command(
@@ -606,7 +307,7 @@ def version(
     ] = False,
 ) -> None:
     """Display the installed DevSweep version."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     _print_version(active_console)
 
 
@@ -769,8 +470,8 @@ def scan(
     ] = False,
 ) -> None:
     """Scan one or more directories and display cleanable folders."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    eff_quiet = _resolve_quiet(ctx, quiet=quiet)
+    active_console = resolve_console(ctx, no_color=no_color)
+    eff_quiet = resolve_quiet(ctx, quiet=quiet)
     fmt = _resolve_format(export_format, json_output, active_console)
     if output_file is not None and fmt == "table":
         typer.echo(
@@ -781,7 +482,7 @@ def scan(
     if dry_run and fmt == "table" and not eff_quiet:
         show_dry_run_banner(active_console)
 
-    outcome = _run_scan(
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=exclude,
@@ -805,7 +506,10 @@ def scan(
     if fmt != "table":
         if fmt == "json":
             payload = format_scan_results_json(
-                outcome.results, targets=outcome.expanded_roots, sort_by=outcome.sort_by
+                outcome.results,
+                targets=outcome.expanded_roots,
+                sort_by=outcome.sort_by,
+                locked=outcome.skipped_locked,
             )
         elif fmt == "md":
             payload = format_scan_results_markdown(outcome.results, sort_by=outcome.sort_by)
@@ -824,7 +528,7 @@ def scan(
         typer.echo(f"Report written to {output_file}", err=True)
         return
 
-    _show_safety_notices(outcome, active_console, quiet=eff_quiet)
+    show_safety_notices(outcome, active_console, quiet=eff_quiet)
 
     show_scan_results(
         outcome.results,
@@ -840,7 +544,7 @@ def scan(
     epilog=(
         "Examples:\n\n"
         "  devsweep clean . --dry-run\n\n"
-        "  devsweep clean ./projects --trash --older-than 30d --interactive\n\n"
+        "  devsweep clean ./projects --older-than 30d --interactive\n\n"
         "  devsweep clean ./workspace --type node_modules --yes"
     )
 )
@@ -892,7 +596,10 @@ def clean(
     ] = None,
     strict_markers: Annotated[
         bool | None,
-        typer.Option("--strict-markers", help="Require project manifest markers for build/dist/target."),
+        typer.Option(
+            "--strict-markers/--names-only",
+            help="Require a project file next to each folder (default), or accept the name alone.",
+        ),
     ] = None,
     include_tracked: Annotated[
         bool | None,
@@ -920,7 +627,7 @@ def clean(
         str | None,
         typer.Option(
             "--max-risk",
-            help="Only clean artifacts at or below this risk tier: safe, regenerable, or caution.",
+            help="Highest risk tier to clean: safe, regenerable (default), or caution.",
         ),
     ] = None,
     force_in_use: Annotated[
@@ -946,7 +653,7 @@ def clean(
         typer.Option(
             "--trash/--permanent",
             "-T",
-            help="Move cleaned folders to the OS Recycle Bin / Trash instead of permanent deletion.",
+            help="Use the OS Trash, or delete for good. Default: DevSweep's holding area, reversible with `undo`.",
         ),
     ] = None,
     dry_run: Annotated[
@@ -971,15 +678,16 @@ def clean(
     ] = False,
 ) -> None:
     """Scan and safely clean developer artifacts across one or more paths."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    eff_quiet = _resolve_quiet(ctx, quiet=quiet)
-    cfg = load_config()
-    use_trash = trash if trash is not None else cfg.trash
+    active_console = resolve_console(ctx, no_color=no_color)
+    eff_quiet = resolve_quiet(ctx, quiet=quiet)
+    if not dry_run:
+        stop_if_agent(active_console)
+    mode = choose_mode(trash, prefer_trash=load_config().trash)
 
     if dry_run and not eff_quiet:
         show_dry_run_banner(active_console)
 
-    outcome = _run_scan(
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=exclude,
@@ -998,10 +706,11 @@ def clean(
         include_tracked=include_tracked,
         include_active_venv=include_active_venv,
         skip_dirty=skip_dirty,
+        leave_out_caution=not interactive,
         quiet=eff_quiet,
     )
 
-    _show_safety_notices(outcome, active_console, quiet=eff_quiet)
+    show_safety_notices(outcome, active_console, quiet=eff_quiet)
 
     if not outcome.results:
         show_scan_results(
@@ -1015,13 +724,14 @@ def clean(
 
     if interactive:
         if is_interactive_tty():
-            selected, use_trash = run_tui_selector(
+            selected, reversible = run_tui_selector(
                 outcome.results,
                 console=active_console,
                 base_path=outcome.single_base,
                 sort_by=outcome.sort_by,
-                use_trash=use_trash,
+                use_trash=mode is not CleanMode.PERMANENT,
             )
+            mode = _mode_after_tui(mode, reversible)
         else:
             selected = select_folders_interactive(
                 outcome.results,
@@ -1054,7 +764,7 @@ def clean(
             )
         return
 
-    if not yes and not confirm_deletion(selected, console=active_console, use_trash=use_trash):
+    if not yes and not confirm_deletion(selected, console=active_console, mode=mode):
         active_console.print(Text("Cleanup cancelled.", style="yellow"))
         return
 
@@ -1066,31 +776,23 @@ def clean(
         else {item.path: item.modified_time.timestamp() for item in selected}
     )
 
-    with deletion_progress(len(target_paths), active_console, use_trash=use_trash) as on_progress:
+    with deletion_progress(len(target_paths), active_console, mode=mode) as on_progress:
         delete_result = delete_folders(
             target_paths,
             allowed_roots=outcome.expanded_roots,
             sizes=size_map,
             require_cleanable=True,
-            use_trash=use_trash,
+            mode=mode,
             allow_active_venv=outcome.include_active_venv,
             allow_git_tracked=outcome.include_tracked,
             allow_in_use=force_in_use,
+            allow_unverified=not outcome.strict_markers,
             expected_max_mtimes=mtime_map,
             custom_rules=outcome.config.custom_rules,
             on_progress=on_progress,
         )
 
-    entry = record_sweep(
-        command="clean",
-        items_cleaned=delete_result.deleted_count,
-        freed_bytes=delete_result.freed_bytes,
-        used_trash=use_trash,
-        status=delete_result.status,
-        failed_count=delete_result.failed_count,
-        skipped_count=delete_result.skipped_count,
-        items=delete_result.records,
-    )
+    entry = record_cleanup("clean", delete_result)
     show_delete_summary(
         delete_result,
         console=active_console,
@@ -1166,7 +868,7 @@ def docker_scan(
     ] = False,
 ) -> None:
     """List unused Docker dangling images, stopped containers, anonymous volumes, and build cache."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     fmt = _resolve_format(export_format, json_output, active_console)
     if output is not None and fmt == "table":
         show_error(
@@ -1213,7 +915,7 @@ def docker_scan(
             )
         else:
             payload = format_docker_results_csv(resources)
-        _emit_report_payload(payload, output, active_console)
+        emit_report(payload, output, active_console)
         return
 
     with scanning_spinner(active_console, message="Scanning Docker resources..."):
@@ -1274,7 +976,9 @@ def docker_clean(
     ] = False,
 ) -> None:
     """Safely remove unused Docker resources (protects running containers & named volumes)."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
+    if not dry_run:
+        stop_if_agent(active_console)
     cfg = load_config()
     eff_include_named = (
         include_named_volumes if include_named_volumes is not None else cfg.include_named_volumes
@@ -1381,7 +1085,7 @@ def global_scan(
     ] = False,
 ) -> None:
     """Scan global package manager, browser, IDE, and AI/ML model caches."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     fmt = _resolve_format(export_format, json_output, active_console)
     if output is not None and fmt == "table":
         show_error(
@@ -1408,7 +1112,7 @@ def global_scan(
             payload = format_global_caches_markdown(items)
         else:
             payload = format_global_caches_csv(items)
-        _emit_report_payload(payload, output, active_console)
+        emit_report(payload, output, active_console)
         return
 
     with scanning_spinner(active_console, message="Scanning global developer & AI caches..."):
@@ -1449,9 +1153,10 @@ def global_clean(
     ] = False,
 ) -> None:
     """Safely clean global developer, browser, IDE, and AI/ML caches."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    cfg = load_config()
-    use_trash = trash if trash is not None else cfg.trash
+    active_console = resolve_console(ctx, no_color=no_color)
+    if not dry_run:
+        stop_if_agent(active_console)
+    use_trash = trash is not False
 
     try:
         parsed_cats = parse_cache_categories(category)
@@ -1520,7 +1225,7 @@ def ollama_list(
     ] = False,
 ) -> None:
     """List installed local Ollama LLM models with disk sizes."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     available, reason = check_ollama_available()
     if not available:
         show_error(
@@ -1562,7 +1267,9 @@ def ollama_clean(
     ] = False,
 ) -> None:
     """Safely remove selected local Ollama models via `ollama rm <model>`."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
+    if not dry_run:
+        stop_if_agent(active_console)
     available, reason = check_ollama_available()
     if not available:
         show_error(
@@ -1643,7 +1350,7 @@ def hf_scan(
     ] = False,
 ) -> None:
     """List individual cached HuggingFace Hub models, datasets, and spaces."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     repos = scan_huggingface_repos()
     if json_output:
         typer.echo(format_hf_repos_json(repos))
@@ -1676,9 +1383,10 @@ def hf_clean(
     ] = False,
 ) -> None:
     """Safely remove individual cached HuggingFace Hub models, datasets, and spaces."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    cfg = load_config()
-    use_trash = trash if trash is not None else cfg.trash
+    active_console = resolve_console(ctx, no_color=no_color)
+    if not dry_run:
+        stop_if_agent(active_console)
+    use_trash = trash is not False
     if dry_run:
         show_dry_run_banner(active_console)
 
@@ -1780,7 +1488,7 @@ def audit(
     ] = False,
 ) -> None:
     """Run a unified X-Ray audit across project artifacts, global/AI caches, and Docker."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     fmt = _resolve_format(export_format, json_output, active_console, allow_html=True)
     if output is not None and fmt == "table":
         show_error(
@@ -1789,7 +1497,7 @@ def audit(
             hint="Pass --json or --format html alongside --output.",
         )
         raise typer.Exit(code=1)
-    outcome = _run_scan(
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=None,
@@ -1886,7 +1594,7 @@ def audit(
                 global_items=global_items,
                 docker_items=docker_items,
             )
-        _emit_report_payload(payload, output, active_console)
+        emit_report(payload, output, active_console)
         return
 
     show_audit_dashboard(
@@ -1938,8 +1646,8 @@ def recommend(
     ] = False,
 ) -> None:
     """Generate transparent, rule-based cleanup recommendations across projects, caches, and Docker."""
-    active_console = _resolve_console(ctx, no_color=no_color)
-    outcome = _run_scan(
+    active_console = resolve_console(ctx, no_color=no_color)
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=None,
@@ -1968,7 +1676,7 @@ def recommend(
         limit=limit,
     )
     if json_output:
-        _emit_report_payload(format_recommendations_json(summary), None, active_console)
+        emit_report(format_recommendations_json(summary), None, active_console)
         return
     show_recommendations_panel(summary, console=active_console)
 
@@ -2042,13 +1750,13 @@ def tui(
         typer.Option("--sort", help="Initial sort mode: size, age, or path."),
     ] = None,
     trash: Annotated[
-        bool,
+        bool | None,
         typer.Option(
             "--trash/--permanent",
             "-T",
-            help="Default deletion mode in TUI (Trash by default; toggle live with 't').",
+            help="Use the OS Trash, or delete for good. Default: holding area; toggle live with 't'.",
         ),
-    ] = True,
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", "-n", help="Preview selected items without deleting files."),
@@ -2059,11 +1767,14 @@ def tui(
     ] = False,
 ) -> None:
     """Launch the keyboard-driven interactive TUI (or 4-tab Universal TUI with `--all`)."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     if dry_run:
         show_dry_run_banner(active_console)
+    else:
+        stop_if_agent(active_console)
+    mode = choose_mode(trash, prefer_trash=load_config().trash)
 
-    outcome = _run_scan(
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=exclude,
@@ -2080,7 +1791,7 @@ def tui(
         include_active_venv=include_active_venv,
         skip_dirty=skip_dirty,
     )
-    _show_safety_notices(outcome, active_console)
+    show_safety_notices(outcome, active_console)
 
     if all_tabs:
         with scanning_spinner(
@@ -2099,8 +1810,9 @@ def tui(
             ollama_items=ollama_items,
             console=active_console,
             base_path=outcome.single_base,
-            use_trash=trash,
+            use_trash=mode is not CleanMode.PERMANENT,
         )
+        mode = _mode_after_tui(mode, use_trash)
         total_sel = len(sel_proj) + len(sel_glob) + len(sel_dock) + len(sel_olla)
         if total_sel == 0:
             active_console.print(Text("No items selected. Nothing to clean.", style="yellow"))
@@ -2124,28 +1836,23 @@ def tui(
             return
 
         has_errors = False
-        if sel_proj and confirm_deletion(sel_proj, console=active_console, use_trash=use_trash):
+        if sel_proj and confirm_deletion(sel_proj, console=active_console, mode=mode):
             target_paths = [item.path for item in sel_proj]
             size_map = {item.path: item.size_bytes for item in sel_proj}
-            with deletion_progress(
-                len(target_paths), active_console, use_trash=use_trash
-            ) as on_progress:
+            with deletion_progress(len(target_paths), active_console, mode=mode) as on_progress:
                 del_res = delete_folders(
                     target_paths,
                     allowed_roots=outcome.expanded_roots,
                     sizes=size_map,
                     require_cleanable=True,
-                    use_trash=use_trash,
+                    mode=mode,
+                    command="tui",
                     allow_active_venv=outcome.include_active_venv,
+                    allow_unverified=not outcome.strict_markers,
                     custom_rules=outcome.config.custom_rules,
                     on_progress=on_progress,
                 )
-            record_sweep(
-                command="tui",
-                items_cleaned=del_res.deleted_count,
-                freed_bytes=del_res.freed_bytes,
-                used_trash=use_trash,
-            )
+            record_cleanup("tui", del_res)
             show_delete_summary(del_res, console=active_console, base_path=outcome.single_base)
             has_errors = has_errors or del_res.has_errors
 
@@ -2210,11 +1917,12 @@ def tui(
         console=active_console,
         base_path=outcome.single_base,
         sort_by=outcome.sort_by,
-        use_trash=trash,
+        use_trash=mode is not CleanMode.PERMANENT,
     )
     if not selected:
         active_console.print(Text("No folders selected. Nothing to clean.", style="yellow"))
         return
+    mode = _mode_after_tui(mode, use_trash)
 
     if dry_run:
         active_console.print(
@@ -2227,30 +1935,27 @@ def tui(
         )
         return
 
-    if not confirm_deletion(selected, console=active_console, use_trash=use_trash):
+    if not confirm_deletion(selected, console=active_console, mode=mode):
         active_console.print(Text("Cleanup cancelled.", style="yellow"))
         return
 
     target_paths = [item.path for item in selected]
     size_map = {item.path: item.size_bytes for item in selected}
-    with deletion_progress(len(target_paths), active_console, use_trash=use_trash) as on_progress:
+    with deletion_progress(len(target_paths), active_console, mode=mode) as on_progress:
         delete_result = delete_folders(
             target_paths,
             allowed_roots=outcome.expanded_roots,
             sizes=size_map,
             require_cleanable=True,
-            use_trash=use_trash,
+            mode=mode,
+            command="tui",
             allow_active_venv=outcome.include_active_venv,
+            allow_unverified=not outcome.strict_markers,
             custom_rules=outcome.config.custom_rules,
             on_progress=on_progress,
         )
 
-    record_sweep(
-        command="tui",
-        items_cleaned=delete_result.deleted_count,
-        freed_bytes=delete_result.freed_bytes,
-        used_trash=use_trash,
-    )
+    record_cleanup("tui", delete_result)
     show_delete_summary(delete_result, console=active_console, base_path=outcome.single_base)
     if delete_result.has_errors:
         raise typer.Exit(code=1)
@@ -2271,7 +1976,7 @@ def doctor(
     ] = False,
 ) -> None:
     """Inspect OS, Trash, Git, Active Venv, Docker, Ollama, and config readiness."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     checks = run_doctor_checks()
     if json_output:
         typer.echo(format_doctor_json(checks))
@@ -2326,7 +2031,7 @@ def check(
     ] = False,
 ) -> None:
     """Check whether reclaimable developer bloat exceeds a disk budget (CI & cron friendly)."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     try:
         threshold_bytes = parse_size(warn_above)
     except ValueError as exc:
@@ -2337,7 +2042,7 @@ def check(
         )
         raise typer.Exit(code=1) from exc
 
-    outcome = _run_scan(
+    outcome = run_scan(
         paths=paths,
         max_depth=max_depth,
         exclude=None,
@@ -2400,7 +2105,7 @@ def schema(
     ] = False,
 ) -> None:
     """Emit formal Draft 2020-12 JSON Schemas for `devsweep.toml` and JSON outputs."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     try:
         payload = get_json_schema(target)
     except ValueError as exc:
@@ -2410,7 +2115,7 @@ def schema(
             hint=f"Valid targets: {', '.join(VALID_SCHEMA_TARGETS)}.",
         )
         raise typer.Exit(code=1) from exc
-    _emit_report_payload(payload, output, active_console)
+    emit_report(payload, output, active_console)
 
 
 @app.command(
@@ -2432,7 +2137,7 @@ def stats(
     ] = False,
 ) -> None:
     """Display lifetime disk space reclaimed by DevSweep."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     if reset:
         reset_history()
         if not json_output:
@@ -2465,7 +2170,7 @@ def history_list(
     """List recent cleanup transactions with status, freed space, and restorability."""
     if ctx.invoked_subcommand is not None:
         return
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     entries = list(reversed(load_history()))[:limit]
     if json_output:
         typer.echo(format_history_json(entries))
@@ -2490,7 +2195,7 @@ def history_show(
     ] = False,
 ) -> None:
     """Inspect per-item details and restore instructions for a single cleanup run."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     entry = get_history_entry(cleanup_id)
     if entry is None:
         show_error(
@@ -2520,7 +2225,7 @@ def config_show(
     """Display the currently active DevSweep configuration and its source path."""
     import json
 
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     cfg = load_config()
     source = str(cfg.source_path) if cfg.source_path is not None else "built-in defaults"
     if json_output:
@@ -2553,7 +2258,7 @@ def config_show(
                 for r in cfg.custom_rules
             ],
         }
-        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        emit_report(json.dumps(payload, indent=2), None, active_console)
         return
     lines = [
         f"Source:                {source}",
@@ -2590,7 +2295,7 @@ def config_validate(
     ] = False,
 ) -> None:
     """Strictly validate a `devsweep.toml` file (exits with code 3 on errors)."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     if path is not None:
         target = path.expanduser()
     else:
@@ -2637,7 +2342,7 @@ def config_init(
     ] = False,
 ) -> None:
     """Generate a starter `devsweep.toml` configuration file."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     target = get_user_config_path() if global_config else (Path.cwd() / "devsweep.toml")
     try:
         written = write_default_config(target, force=force)
@@ -2655,6 +2360,11 @@ def config_init(
     active_console.print(Text(f"Created DevSweep config at {written}", style="bold green"))
 
 
+def _is_path_question(text: str) -> bool:
+    """A name asks about the rule, a path or an existing folder asks about that folder."""
+    return any(sep in text for sep in ("/", "\\")) or Path(text).is_dir()
+
+
 @app.command("rules")
 def rules_cmd(
     ctx: typer.Context,
@@ -2663,7 +2373,7 @@ def rules_cmd(
         typer.Option(
             "--explain",
             "-e",
-            help="Explain which rule matches a specific directory name (e.g. node_modules, dist, .env).",
+            help="Explain what happens to a folder: a path (./web/dist) or just a name (node_modules).",
         ),
     ] = None,
     custom_only: Annotated[
@@ -2684,10 +2394,20 @@ def rules_cmd(
 
     from rich.table import Table
 
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     cfg = load_config()
 
     if explain is not None:
+        if _is_path_question(explain):
+            verdict = explain_path(resolve_user_path(Path(explain)), custom_rules=cfg.custom_rules)
+            if json_output:
+                emit_report(json.dumps(verdict.to_dict(), indent=2), None, active_console)
+                return
+            style = "bold green" if verdict.cleanable else "bold yellow"
+            active_console.print(Text(verdict.headline, style=style))
+            for line in verdict.details:
+                active_console.print(Text(f"  {line}"))
+            return
         matched = explain_directory_rule(explain, custom_rules=cfg.custom_rules)
         if json_output:
             payload: dict[str, object] = {
@@ -2696,7 +2416,7 @@ def rules_cmd(
                 "matched": matched is not None,
                 "rule": matched.to_dict() if matched is not None else None,
             }
-            _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+            emit_report(json.dumps(payload, indent=2), None, active_console)
             return
         if matched is None:
             active_console.print(
@@ -2726,7 +2446,7 @@ def rules_cmd(
             "count": len(rules),
             "rules": [r.to_dict() for r in rules],
         }
-        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        emit_report(json.dumps(payload, indent=2), None, active_console)
         return
 
     if not rules:
@@ -2774,7 +2494,7 @@ def providers_cmd(
 
     from rich.table import Table
 
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     registry = create_default_registry(load_plugins=True)
     providers = registry.list_providers()
 
@@ -2791,7 +2511,7 @@ def providers_cmd(
                 for p in providers
             ],
         }
-        _emit_report_payload(json.dumps(payload, indent=2), None, active_console)
+        emit_report(json.dumps(payload, indent=2), None, active_console)
         return
 
     table = Table(title=f"Registered DevSweep Providers ({len(providers)})")
@@ -2836,7 +2556,7 @@ def schedule_cmd(
     ] = False,
 ) -> None:
     """Generate a safe, read-only scheduled audit snippet (never auto-deletes files)."""
-    active_console = _resolve_console(ctx, no_color=no_color)
+    active_console = resolve_console(ctx, no_color=no_color)
     cadence_norm = cadence.strip().lower()
     platform_norm = platform.strip().lower()
     if cadence_norm not in {"daily", "weekly"}:

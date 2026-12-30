@@ -44,17 +44,6 @@ _SAFE_FOLDER_TYPES: frozenset[FolderType] = frozenset(
     }
 )
 
-# Output directories that can occasionally contain release artifacts or unverified folders.
-_CAUTION_IF_UNVERIFIED_TYPES: frozenset[FolderType] = frozenset(
-    {
-        FolderType.DIST,
-        FolderType.BUILD,
-        FolderType.OUT,
-        FolderType.CUSTOM,
-        FolderType.OTHER,
-    }
-)
-
 _CLEANABLE_RISK_LEVELS: tuple[RiskLevel, ...] = (
     RiskLevel.SAFE,
     RiskLevel.REGENERABLE,
@@ -130,6 +119,14 @@ def classify_folder_risk(
                 recommended_action="Move to Trash",
             )
 
+    if not marker_verified:
+        label = ft.value if ft is not None else str(folder_type)
+        return RiskAssessment(
+            level=RiskLevel.CAUTION,
+            reason=f"Only the name ({label}) matches: no project file next to it, so it may hold your own data.",
+            recommended_action="Open it and look before cleaning",
+        )
+
     if ft in _SAFE_FOLDER_TYPES:
         return RiskAssessment(
             level=RiskLevel.SAFE,
@@ -151,14 +148,8 @@ def classify_folder_risk(
             recommended_action="Move to Trash",
         )
 
-    if ft in _CAUTION_IF_UNVERIFIED_TYPES and (
-        not marker_verified or ft in {FolderType.DIST, FolderType.BUILD}
-    ):
-        reason = (
-            f"Output directory ({ft.value}) without verified project marker; may hold user data."
-            if not marker_verified
-            else f"Build output directory ({ft.value}); verify no release assets are needed."
-        )
+    if ft in {FolderType.DIST, FolderType.BUILD, FolderType.OUT}:
+        reason = f"Build output directory ({ft.value}); verify no release assets are needed."
         return RiskAssessment(
             level=RiskLevel.CAUTION,
             reason=reason,
