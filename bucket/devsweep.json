@@ -1,12 +1,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "description": "Free disk space without losing work: plan, apply, undo.",
   "homepage": "https://github.com/vuloc080611/DevSweep",
   "license": "MIT",
   "depends": "python",
-  "url": "https://files.pythonhosted.org/packages/97/9b/fb576183d7cb3efa7fd93081ff5da86d8eee48f7f335e2864076eca21b25/devsweep_cli-1.3.0-py3-none-any.whl",
-  "hash": "935258118ba88c96f664e691a43472578ea30f333acbd5f583732174c7238e1d",
+  "url": "https://files.pythonhosted.org/packages/24/e5/e42e765eca72d4d8a833ca7d5a4ec4793bb97e395119f4f38e258d8c33b0/devsweep_cli-2.0.0-py3-none-any.whl",
+  "hash": "39c05d4776c25c823e6ea59040d86109a5186231a1d9dde9a5d3a14108b968d8",
   "installer": {
     "script": [
       "python -m pip install --no-warn-script-location --target \"$dir\\lib\" \"$dir\\devsweep_cli-$version-py3-none-any.whl\"",
