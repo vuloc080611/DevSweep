@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from devsweep.models import CustomRule, FolderType, RiskLevel
+from devsweep.rebuild import describe_rebuild
 from devsweep.risk import classify_folder_risk
+from devsweep.safety import find_lock_reason
 from devsweep.scanner import (
     _ALWAYS_MARKER_REQUIRED,
     _CLEANABLE_FOLDER_MAP,
     _GIT_GUARD_SENSITIVE_NAMES,
     _PROJECT_MARKERS_BY_NAME,
+    ARTIFACT_NAMES,
+    _find_git_root,
+    classify_folder,
+    has_git_tracked_files,
 )
 
 
@@ -59,6 +66,7 @@ def list_active_rules(
             grouped_dirs.setdefault(folder_type, []).append(dir_name)
             for marker in _PROJECT_MARKERS_BY_NAME.get(dir_name, ()):
                 markers_by_type.setdefault(folder_type, set()).add(marker)
+                marker_req_types.add(folder_type)
 
         for dir_name, (folder_type, req_markers) in _ALWAYS_MARKER_REQUIRED.items():
             grouped_dirs.setdefault(folder_type, []).append(dir_name)
@@ -140,3 +148,61 @@ def explain_directory_rule(
         )
 
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class PathVerdict:
+    """What DevSweep would do with one real folder, and why."""
+
+    path: str
+    cleanable: bool
+    headline: str
+    details: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize for JSON output."""
+        return {**asdict(self), "details": list(self.details)}
+
+
+def explain_path(path: Path, *, custom_rules: Sequence[CustomRule] = ()) -> PathVerdict:
+    """Run the same checks as `scan` on one folder and put the answer in words."""
+
+    def refuse(reason: str, *details: str) -> PathVerdict:
+        return PathVerdict(str(path), False, f"Not cleaned: {reason}", details)
+
+    if not path.is_dir():
+        return refuse("there is no folder at this path")
+    folder_type = classify_folder(path, custom_rules=custom_rules)
+    if folder_type is None:
+        markers = _PROJECT_MARKERS_BY_NAME.get(path.name) or _ALWAYS_MARKER_REQUIRED.get(
+            path.name, (None, ())
+        )[1]
+        if markers:
+            return refuse(
+                f"no project file next to this '{path.name}' folder, so it may be your own data",
+                f"Looked for: {', '.join(markers)}",
+            )
+        return refuse(f"no rule matches the name '{path.name}'")
+
+    git_root = _find_git_root(path, {})
+    is_builtin = isinstance(folder_type, FolderType)
+    if is_builtin:
+        lock_reason = find_lock_reason(path, git_root=git_root, artifact_names=ARTIFACT_NAMES)
+        if lock_reason is not None:
+            return refuse(lock_reason)
+    if (
+        path.name in _GIT_GUARD_SENSITIVE_NAMES
+        and git_root is not None
+        and has_git_tracked_files(path)
+    ):
+        return refuse("Git tracks files inside it")
+
+    risk = classify_folder_risk(folder_type, custom_rules=custom_rules, folder_name=path.name)
+    label = folder_type.value if isinstance(folder_type, FolderType) else folder_type
+    rebuild = describe_rebuild(path, folder_type)
+    return PathVerdict(
+        str(path),
+        True,
+        f"Can be cleaned: recognised as {label}, risk {risk.level.value}",
+        (risk.reason, f"To get it back: {rebuild.command or rebuild.note}"),
+    )

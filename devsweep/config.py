@@ -64,7 +64,7 @@ class DevSweepConfig:
     max_depth: int | None = None
     exclude: list[str] = field(default_factory=list)
     exclude_types: list[str] = field(default_factory=list)
-    strict_markers: bool = False
+    strict_markers: bool = True
     include_tracked: bool = False
     include_active_venv: bool = False
     skip_dirty: bool = False
@@ -292,17 +292,18 @@ def _parse_and_validate_dict(
     return cfg, errors
 
 
-DEFAULT_CONFIG_TEMPLATE = """# DevSweep v1.0 configuration file (devsweep.toml)
+DEFAULT_CONFIG_TEMPLATE = """# DevSweep configuration file (devsweep.toml)
 # CLI flags always override values set here.
 
 [clean]
-trash = true
+# false: DevSweep's holding area (`devsweep undo`). true: the OS Trash.
+trash = false
 
 [scan]
 older_than = "30d"
 min_size = "10MB"
 sort = "size"
-strict_markers = false
+strict_markers = true
 include_tracked = false
 include_active_venv = false
 skip_dirty = false

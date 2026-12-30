@@ -120,6 +120,7 @@ def test_tui_render_and_run_selector_with_mock_keys(
     assert cancelled == []
 
 
+@pytest.mark.bare_names
 def test_cli_tui_command_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify `devsweep tui --dry-run` works end-to-end."""
     nm = tmp_path / "web" / "node_modules"

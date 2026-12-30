@@ -4,6 +4,7 @@ import re
 from io import StringIO
 from pathlib import Path
 
+import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -32,6 +33,7 @@ def test_version_flag_and_package_metadata_consistency() -> None:
     assert __version__ in short_flag.stdout
 
 
+@pytest.mark.bare_names
 def test_unicode_and_spaces_in_project_paths(tmp_path: Path) -> None:
     """Verify scanner and cleaner handle Unicode (Vietnamese) and spaces safely."""
     vn_project = tmp_path / "Dự án Mới (2026)" / "node_modules"
@@ -46,11 +48,12 @@ def test_unicode_and_spaces_in_project_paths(tmp_path: Path) -> None:
 
     clean_res = runner.invoke(app, ["clean", str(tmp_path), "--yes"])
     assert clean_res.exit_code == 0
-    assert "Deleted: 2 folder(s)" in clean_res.stdout
+    assert "Moved to the holding area: 2 folder(s)" in clean_res.stdout
     assert not vn_project.exists()
     assert not spaced_project.exists()
 
 
+@pytest.mark.bare_names
 def test_empty_zero_byte_cleanable_folder(tmp_path: Path) -> None:
     """Verify empty 0-byte cleanable directories are discovered and cleaned cleanly."""
     empty_nm = tmp_path / "empty_app" / "node_modules"
@@ -62,8 +65,9 @@ def test_empty_zero_byte_cleanable_folder(tmp_path: Path) -> None:
 
     clean_res = runner.invoke(app, ["clean", str(tmp_path), "--yes"])
     assert clean_res.exit_code == 0
-    assert "Deleted: 1 folder(s)" in clean_res.stdout
-    assert "Freed space: 0 B" in clean_res.stdout
+    assert "Moved to the holding area: 1 folder(s)" in clean_res.stdout
+    assert "folder(s), 0 B" in clean_res.stdout
+    assert "devsweep undo" in clean_res.stdout
     assert not empty_nm.exists()
 
 

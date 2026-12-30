@@ -51,6 +51,7 @@ def test_cli_version() -> None:
     assert __version__ in result.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_scan_directory(tmp_path: Path) -> None:
     """Verify `devsweep scan <path>` renders a Rich table with cleanable folder types."""
     (tmp_path / "src").mkdir()
@@ -82,6 +83,7 @@ def test_cli_scan_dry_run(tmp_path: Path) -> None:
     assert nm.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_scan_no_color_options(tmp_path: Path) -> None:
     """Verify `--no-color` works on both root CLI and `scan` subcommand."""
     (tmp_path / "app" / "dist").mkdir(parents=True)
@@ -122,6 +124,7 @@ def test_cli_scan_file_path(tmp_path: Path) -> None:
     assert "Error" in result.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_clean_dry_run_and_interactive(tmp_path: Path) -> None:
     """Verify `devsweep clean --dry-run` previews without prompting or deleting."""
     nm = tmp_path / "app" / "node_modules"
@@ -145,6 +148,7 @@ def test_cli_clean_dry_run_and_interactive(tmp_path: Path) -> None:
     assert nm.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_clean_confirmation_and_yes_flag(tmp_path: Path) -> None:
     """Verify `devsweep clean` deletes confirmed folders and skips prompt with `--yes`."""
     nm = tmp_path / "app" / "node_modules"
@@ -164,8 +168,9 @@ def test_cli_clean_confirmation_and_yes_flag(tmp_path: Path) -> None:
 
     confirmed = runner.invoke(app, ["clean", str(tmp_path)], input="y\n")
     assert confirmed.exit_code == 0
-    assert "Deleted: 2 folder(s)" in confirmed.stdout
-    assert "Freed space: 2.5 KB" in confirmed.stdout
+    assert "Moved to the holding area: 2 folder(s)" in confirmed.stdout
+    assert "folder(s), 2.5 KB" in confirmed.stdout
+    assert "devsweep undo" in confirmed.stdout
     assert "Errors: 0" in confirmed.stdout
     assert not nm.exists()
     assert not venv.exists()
@@ -176,12 +181,14 @@ def test_cli_clean_confirmation_and_yes_flag(tmp_path: Path) -> None:
     (nm2 / "bundle.js").write_bytes(b"b" * 1024)
     yes_result = runner.invoke(app, ["clean", str(tmp_path), "--yes"])
     assert yes_result.exit_code == 0
-    assert "Deleted: 1 folder(s)" in yes_result.stdout
-    assert "Freed space: 1 KB" in yes_result.stdout
+    assert "Moved to the holding area: 1 folder(s)" in yes_result.stdout
+    assert "folder(s), 1 KB" in yes_result.stdout
+    assert "devsweep undo" in yes_result.stdout
     assert "Confirm deletion" not in yes_result.stdout
     assert not nm2.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_clean_interactive_subset_and_cancel(tmp_path: Path) -> None:
     """Verify interactive clean deletes only the selected items or cancels cleanly."""
     nm = tmp_path / "app" / "node_modules"
@@ -207,12 +214,14 @@ def test_cli_clean_interactive_subset_and_cancel(tmp_path: Path) -> None:
         input="1\ndone\ny\n",
     )
     assert subset_result.exit_code == 0
-    assert "Deleted: 1 folder(s)" in subset_result.stdout
-    assert "Freed space: 4 KB" in subset_result.stdout
+    assert "Moved to the holding area: 1 folder(s)" in subset_result.stdout
+    assert "folder(s), 4 KB" in subset_result.stdout
+    assert "devsweep undo" in subset_result.stdout
     assert not nm.exists()
     assert venv.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_clean_reports_permission_errors_with_nonzero_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -226,7 +235,7 @@ def test_cli_clean_reports_permission_errors_with_nonzero_exit(
 
     monkeypatch.setattr(shutil, "rmtree", fail_rmtree)
 
-    result = runner.invoke(app, ["clean", str(tmp_path), "--yes"])
+    result = runner.invoke(app, ["clean", str(tmp_path), "--yes", "--permanent"])
     assert result.exit_code == 1
     assert "Deleted: 0 folder(s)" in result.stdout
     assert "Errors: 1" in result.stdout
@@ -235,6 +244,7 @@ def test_cli_clean_reports_permission_errors_with_nonzero_exit(
     assert nm.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_scan_multiple_paths_depth_and_exclude(tmp_path: Path) -> None:
     """Verify `devsweep scan` supports multiple paths, --max-depth, and --exclude."""
     dir_a = tmp_path / "dir_a"
@@ -259,6 +269,7 @@ def test_cli_scan_multiple_paths_depth_and_exclude(tmp_path: Path) -> None:
     assert "skip_me" not in result.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_scan_smart_home_tilde(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -279,6 +290,7 @@ def test_cli_scan_smart_home_tilde(
     assert "ignored_cache" not in result.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_clean_multiple_paths_with_exclude(tmp_path: Path) -> None:
     """Verify `devsweep clean` cleans across multiple roots while respecting --exclude."""
     dir_a = tmp_path / "a"
@@ -295,7 +307,7 @@ def test_cli_clean_multiple_paths_with_exclude(tmp_path: Path) -> None:
         ["clean", str(dir_a), str(dir_b), "--exclude", "kept", "--yes"],
     )
     assert result.exit_code == 0
-    assert "Deleted: 2 folder(s)" in result.stdout
+    assert "Moved to the holding area: 2 folder(s)" in result.stdout
     assert not nm_a.exists()
     assert not venv_b.exists()
     assert kept_b.exists()
@@ -308,6 +320,7 @@ def test_cli_clean_empty_directory(tmp_path: Path) -> None:
     assert "No cleanable folders found" in result.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_scan_json_output_and_empty_state(tmp_path: Path) -> None:
     """Verify `devsweep scan --json` emits pure machine-readable JSON without Rich banners."""
     empty_res = runner.invoke(app, ["scan", str(tmp_path), "--json"])
@@ -340,6 +353,7 @@ def test_cli_scan_json_output_and_empty_state(tmp_path: Path) -> None:
     assert payload["items"][1]["size_bytes"] == 1024
 
 
+@pytest.mark.bare_names
 def test_cli_scan_json_output_file(tmp_path: Path) -> None:
     """Verify `scan --json --output FILE` writes the same report to disk and keeps stdout clean."""
     nm = tmp_path / "web" / "node_modules"
@@ -369,6 +383,7 @@ def test_cli_scan_output_needs_json(tmp_path: Path) -> None:
     assert not report.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
     """Verify repeatable `--type` filters work on scan, scan --json, and clean."""
     nm = tmp_path / "web" / "node_modules"
@@ -395,7 +410,7 @@ def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
         ["clean", str(tmp_path), "-t", "pycache,dist", "--yes"],
     )
     assert clean_res.exit_code == 0
-    assert "Deleted: 2 folder(s)" in clean_res.stdout
+    assert "Moved to the holding area: 2 folder(s)" in clean_res.stdout
     assert not pycache.exists()
     assert not dist.exists()
     assert nm.exists()
@@ -407,6 +422,7 @@ def test_cli_scan_and_clean_with_type_filter(tmp_path: Path) -> None:
     assert "Hint:" in bad_res.stdout
 
 
+@pytest.mark.bare_names
 def test_cli_scan_with_min_size_filter(tmp_path: Path) -> None:
     """Verify `--min-size` keeps only folders at least that large and rejects bad values."""
     small = tmp_path / "a" / "node_modules"
@@ -436,6 +452,7 @@ def test_cli_scan_with_min_size_filter(tmp_path: Path) -> None:
     assert "Invalid size" in bad_res.stdout
     assert "Hint:" in bad_res.stdout
 
+@pytest.mark.bare_names
 def test_cli_clean_with_min_size_filter(tmp_path: Path) -> None:
     """Verify `clean --min-size` deletes only folders at least that large."""
     small = tmp_path / "a" / "node_modules"
@@ -461,6 +478,7 @@ def test_cli_clean_with_min_size_filter(tmp_path: Path) -> None:
     assert small.exists()
 
 
+@pytest.mark.bare_names
 def test_cli_scan_with_max_size_filter(tmp_path: Path) -> None:
     """Verify `--max-size` keeps only folders at most that large and rejects bad values."""
     small = tmp_path / "a" / "node_modules"
@@ -507,6 +525,7 @@ def test_cli_scan_min_size_greater_than_max_size_errors(tmp_path: Path) -> None:
     assert "--max-size" in output
 
 
+@pytest.mark.bare_names
 def test_cli_clean_with_max_size_filter(tmp_path: Path) -> None:
     """Verify `clean --max-size` deletes only folders at most that large."""
     small = tmp_path / "a" / "node_modules"

@@ -279,6 +279,7 @@ def test_active_virtualenv_guard_in_scanner_and_cleaner(
     assert "Active env guard" in cli_res.stdout
 
 
+@pytest.mark.bare_names
 def test_git_dirty_repo_guard_and_protect_recent(tmp_path: Path) -> None:
     """Verify `--skip-dirty` protects dirty git repos and `--protect-recent` excludes active work."""
     repo = tmp_path / "dirty_app"
@@ -328,6 +329,7 @@ def test_git_dirty_repo_guard_and_protect_recent(tmp_path: Path) -> None:
 # ---- 4. Expanded 42+ Developer Stacks & [[custom_rules]] ----
 
 
+@pytest.mark.bare_names
 def test_new_v1_stacks_detection_and_marker_safety(tmp_path: Path) -> None:
     """Verify new v1.0 stacks detect accurately and enforce marker safety on ambiguous dirs."""
     # Unconditional new stacks
@@ -658,6 +660,7 @@ def test_cli_tui_all_dry_run(tmp_path: Path) -> None:
 # ---- 7. Reports (Markdown & CSV), Doctor, Check & Schema ----
 
 
+@pytest.mark.bare_names
 def test_markdown_and_csv_exporters_and_cli_format(tmp_path: Path) -> None:
     """Verify Markdown & CSV report formatters and `--format md|csv --output` CLI support."""
     assert normalize_export_format("markdown") == "md"
@@ -722,6 +725,7 @@ def test_markdown_and_csv_exporters_and_cli_format(tmp_path: Path) -> None:
         assert "# DevSweep Docker Scan Report" in d_md.stdout
 
 
+@pytest.mark.bare_names
 def test_doctor_check_and_schema_commands(tmp_path: Path) -> None:
     """Verify `devsweep doctor`, `devsweep check --fail`, and `devsweep schema`."""
     # Doctor
@@ -948,6 +952,7 @@ def test_universal_tui_filter_navigation_and_cancel(tmp_path: Path) -> None:
     assert uni.cancelled is True
 
 
+@pytest.mark.bare_names
 def test_tui_all_executes_all_four_categories(tmp_path: Path) -> None:
     """Verify `devsweep tui --all` executes confirmed cleanups across all 4 tabs."""
     nm = tmp_path / "app" / "node_modules"

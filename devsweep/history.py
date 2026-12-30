@@ -177,6 +177,7 @@ def _load_history_unlocked(path: Path) -> list[SweepHistoryEntry]:
                     skipped_count=skipped_count,
                     restorable=restorable,
                     items=_parse_item_records(item.get("items")),
+                    hold_id=str(item["hold_id"]) if item.get("hold_id") else None,
                 )
             )
         except (KeyError, TypeError, ValueError):
@@ -212,6 +213,7 @@ def record_sweep(
     failed_count: int = 0,
     skipped_count: int = 0,
     items: Sequence[CleanupItemRecord] = (),
+    hold_id: str | None = None,
     history_path: Path | None = None,
 ) -> SweepHistoryEntry | None:
     """Atomically append a cleanup transaction to local history (cross-process safe)."""
@@ -256,6 +258,7 @@ def record_sweep(
                 skipped_count=max(0, skipped_count),
                 restorable=restorable,
                 items=item_list,
+                hold_id=hold_id,
             )
             entries.append(entry)
 

@@ -26,6 +26,14 @@ class RiskAssessment:
     recommended_action: str
 
 
+class CleanMode(str, Enum):
+    """What happens to a folder when it is cleaned."""
+
+    HOLD = "hold"  # moved to DevSweep's holding area; `devsweep undo` puts it back
+    TRASH = "trash"
+    PERMANENT = "permanent"
+
+
 class CleanupStatus(str, Enum):
     """Transactional outcome of a cleanup run."""
 
@@ -127,6 +135,15 @@ class ScanResult:
     risk_reason: str = ""
     in_use: bool = False
     in_use_reason: str | None = None
+    # Size as other tools show it. `size_bytes` leaves out files shared with folders that stay.
+    apparent_bytes: int = 0
+    rebuild_command: str | None = None
+    rebuild_note: str = ""
+
+    @property
+    def shared_bytes(self) -> int:
+        """Bytes that stay on disk because another folder uses the same files (hard links)."""
+        return max(0, self.apparent_bytes - self.size_bytes)
 
     @property
     def activity_time(self) -> datetime:
@@ -161,6 +178,9 @@ class DeleteResult:
     freed_bytes: int = 0
     used_trash: bool = False
     dry_run: bool = False
+    mode: CleanMode = CleanMode.PERMANENT
+    hold_id: str | None = None
+    disk_freed_bytes: int | None = None
     records: list[CleanupItemRecord] = field(default_factory=list)
 
     @property
@@ -338,4 +358,5 @@ class SweepHistoryEntry:
     failed_count: int = 0
     skipped_count: int = 0
     restorable: bool = False
+    hold_id: str | None = None
     items: list[CleanupItemRecord] = field(default_factory=list)

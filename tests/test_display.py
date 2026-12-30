@@ -232,6 +232,7 @@ def test_confirm_deletion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert confirm_deletion([item], console=console) is False
 
 
+@pytest.mark.bare_names
 def test_deletion_progress_and_show_delete_summary(tmp_path: Path) -> None:
     """Verify deletion progress callback and cleanup report render clearly."""
     buf = StringIO()
@@ -251,8 +252,7 @@ def test_deletion_progress_and_show_delete_summary(tmp_path: Path) -> None:
     output = buf.getvalue()
 
     assert "Cleanup Summary" in output
-    assert "Deleted: 1 folder(s)" in output
-    assert "Freed space: 2 KB" in output
+    assert "Deleted: 1 folder(s), 2 KB" in output
     assert "Errors: 1" in output
     assert "Skipped: 1" in output
     assert "[Failed]" in output

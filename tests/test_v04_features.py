@@ -152,6 +152,7 @@ def test_docker_named_volume_protection_and_type_filter(monkeypatch: pytest.Monk
 # ---- 3. Trash / Recycle Bin Support ----
 
 
+@pytest.mark.bare_names
 def test_delete_folders_trash_mode_and_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -297,7 +298,8 @@ def test_modern_stacks_and_marker_required_folders(tmp_path: Path) -> None:
     ]:
         d = tmp_path / "modern" / name
         d.mkdir(parents=True)
-        assert classify_folder(d) == expected
+        assert classify_folder(d) is None
+        assert classify_folder(d, strict_markers=False) == expected
 
     # .NET bin/obj require sibling *.csproj
     plain_bin = tmp_path / "plain_app" / "bin"
@@ -320,6 +322,7 @@ def test_modern_stacks_and_marker_required_folders(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git CLI not installed")
+@pytest.mark.bare_names
 def test_git_tracked_build_folder_is_automatically_protected(tmp_path: Path) -> None:
     """Verify a git-tracked `build/` source folder is skipped while untracked `node_modules/` is found."""
     repo = tmp_path / "repo"
@@ -345,6 +348,7 @@ def test_git_tracked_build_folder_is_automatically_protected(tmp_path: Path) -> 
 # ---- 6. Project Age Filtering, Sorting, and --top ----
 
 
+@pytest.mark.bare_names
 def test_older_than_sort_and_top_cli(tmp_path: Path) -> None:
     """Verify `--older-than`, `--sort age`, and `--top` work end-to-end."""
     old_proj = tmp_path / "old_app"
@@ -420,6 +424,7 @@ def test_global_caches_scan_and_safe_clean(
     assert not cargo.exists()
 
 
+@pytest.mark.bare_names
 def test_audit_dashboard_and_cli_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

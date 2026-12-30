@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import shutil
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -12,10 +13,21 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from send2trash import send2trash
 
 from devsweep.activity import detect_directory_in_use
-from devsweep.models import CleanupItemRecord, CustomRule, DeleteResult, FolderType, RiskLevel
+from devsweep.hold import Hold, hold_item, new_hold
+from devsweep.models import (
+    CleanMode,
+    CleanupItemRecord,
+    CustomRule,
+    DeleteResult,
+    FolderType,
+    RiskLevel,
+)
 from devsweep.risk import classify_folder_risk
+from devsweep.safety import find_lock_reason
 from devsweep.scanner import (
     _GIT_GUARD_SENSITIVE_NAMES,
+    ARTIFACT_NAMES,
+    _find_git_root,
     calculate_dir_size,
     classify_folder,
     has_git_tracked_files,
@@ -209,8 +221,10 @@ def validate_deletion_target(
     require_cleanable: bool = True,
     *,
     allow_active_venv: bool = False,
-    allow_git_tracked: bool = True,
-    allow_in_use: bool = True,
+    allow_git_tracked: bool = False,
+    allow_in_use: bool = False,
+    allow_unverified: bool = False,
+    allow_locked: bool = False,
     expected_max_mtime: float | None = None,
     custom_rules: Sequence[CustomRule] = (),
 ) -> tuple[bool, str | None]:
@@ -251,8 +265,22 @@ def validate_deletion_target(
     if not resolved.is_dir():
         return False, f"Path is not a directory: {resolved}"
 
-    if require_cleanable and not is_cleanable_folder(resolved, custom_rules=custom_rules):
+    if require_cleanable and not is_cleanable_folder(
+        resolved, strict_markers=not allow_unverified, custom_rules=custom_rules
+    ):
         return False, f"Path is not a recognized cleanable folder: {resolved}"
+
+    is_custom = require_cleanable and str(
+        classify_folder(resolved, strict_markers=not allow_unverified, custom_rules=custom_rules)
+    ).startswith("custom:")
+    if require_cleanable and not allow_locked and not is_custom:
+        lock_reason = find_lock_reason(
+            resolved,
+            git_root=None if allow_git_tracked else _find_git_root(resolved, {}),
+            artifact_names=ARTIFACT_NAMES,
+        )
+        if lock_reason is not None:
+            return False, f"Locked: {lock_reason}"
 
     if (
         not allow_git_tracked
@@ -291,6 +319,24 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat()
 
 
+def _free_on(probe: Path) -> int:
+    try:
+        return shutil.disk_usage(probe).free
+    except OSError:
+        return 0
+
+
+def _free_bytes(paths: Sequence[Path]) -> dict[int, tuple[Path, int]]:
+    """Free space on every volume the paths live on, keyed by device."""
+    volumes: dict[int, tuple[Path, int]] = {}
+    for path in paths:
+        try:
+            volumes.setdefault(path.parent.stat().st_dev, (path.parent, _free_on(path.parent)))
+        except OSError:
+            continue
+    return volumes
+
+
 def delete_folders(
     paths: Sequence[Path],
     allowed_roots: Sequence[Path] | None = None,
@@ -298,15 +344,26 @@ def delete_folders(
     require_cleanable: bool = True,
     dry_run: bool = False,
     use_trash: bool = False,
+    mode: CleanMode | None = None,
     allow_active_venv: bool = False,
-    allow_git_tracked: bool = True,
-    allow_in_use: bool = True,
+    allow_git_tracked: bool = False,
+    allow_in_use: bool = False,
+    allow_unverified: bool = False,
+    allow_locked: bool = False,
+    command: str = "clean",
     expected_max_mtimes: Mapping[Path, float] | None = None,
     custom_rules: Sequence[CustomRule] = (),
     on_progress: Callable[[Path, int, int], None] | None = None,
 ) -> DeleteResult:
-    """Safely revalidate and delete or trash directories, returning a transactional DeleteResult."""
-    result = DeleteResult(used_trash=use_trash, dry_run=dry_run)
+    """Revalidate each directory, then hold, trash or delete it (`mode`, or `use_trash` for short).
+
+    Holding is the only mode `devsweep undo` can reverse.
+    """
+    if mode is None:
+        mode = CleanMode.TRASH if use_trash else CleanMode.PERMANENT
+    result = DeleteResult(used_trash=mode is CleanMode.TRASH, dry_run=dry_run, mode=mode)
+    hold: Hold | None = None
+    free_before = _free_bytes(paths) if mode is CleanMode.PERMANENT and not dry_run else {}
     total = len(paths)
     normalized_sizes: dict[Path, int] = (
         {_normalize_path(k): v for k, v in sizes.items()} if sizes is not None else {}
@@ -334,6 +391,8 @@ def delete_folders(
             allow_active_venv=allow_active_venv,
             allow_git_tracked=allow_git_tracked,
             allow_in_use=allow_in_use,
+            allow_unverified=allow_unverified,
+            allow_locked=allow_locked,
             expected_max_mtime=expected_mtime,
             custom_rules=custom_rules,
         )
@@ -360,7 +419,12 @@ def delete_folders(
         if folder_size is None:
             folder_size = calculate_dir_size(resolved)
 
-        folder_type = classify_folder(resolved, custom_rules=custom_rules) or FolderType.OTHER
+        folder_type = (
+            classify_folder(
+                resolved, strict_markers=not allow_unverified, custom_rules=custom_rules
+            )
+            or FolderType.OTHER
+        )
         assessment = classify_folder_risk(
             folder_type,
             custom_rules=custom_rules,
@@ -368,9 +432,11 @@ def delete_folders(
         )
 
         if dry_run:
-            action_msg = (
-                "Dry run - no files moved to Trash" if use_trash else "Dry run - no files deleted"
-            )
+            action_msg = {
+                CleanMode.PERMANENT: "Dry run - no files deleted",
+                CleanMode.TRASH: "Dry run - no files moved to Trash",
+                CleanMode.HOLD: "Dry run - no files moved",
+            }[mode]
             result.skipped.append((raw_path, action_msg))
             result.records.append(
                 CleanupItemRecord(
@@ -404,9 +470,19 @@ def delete_folders(
             )
             continue
 
-        action_name = "trash" if use_trash else "permanent_delete"
+        action_name = {
+            CleanMode.HOLD: "hold",
+            CleanMode.TRASH: "trash",
+            CleanMode.PERMANENT: "permanent_delete",
+        }[mode]
         try:
-            if use_trash:
+            if mode is CleanMode.HOLD:
+                if hold is None:
+                    hold = new_hold(command)
+                kind = folder_type.value if isinstance(folder_type, FolderType) else str(folder_type)
+                hold_item(hold, resolved, size_bytes=folder_size, kind=kind)
+                result.hold_id = hold.hold_id
+            elif mode is CleanMode.TRASH:
                 move_to_trash(resolved)
             else:
                 safe_rmtree(resolved)
@@ -436,10 +512,14 @@ def delete_folders(
                 risk_level=assessment.level.value,
                 action=action_name,
                 outcome="cleaned",
-                restorable=use_trash,
+                restorable=mode is not CleanMode.PERMANENT,
                 timestamp=_utc_now_iso(),
                 error=None,
             )
         )
 
+    if free_before and result.deleted:
+        result.disk_freed_bytes = sum(
+            max(0, _free_on(probe) - before) for probe, before in free_before.values()
+        )
     return result
