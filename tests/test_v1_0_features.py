@@ -987,12 +987,14 @@ def test_tui_all_executes_all_four_categories(tmp_path: Path) -> None:
             return_value=DockerCleanResult(cleaned=["old_container"], reclaimed_bytes=128),
         ),
         patch("devsweep.cli.remove_ollama_models", return_value=(olla, [], 64)),
+        patch("devsweep.cli_common.record_sweep") as project_rec,
         patch("devsweep.cli.record_sweep") as mock_rec,
     ):
         res = runner.invoke(app, ["tui", str(tmp_path), "--all", "--no-color"])
         assert res.exit_code == 0
         assert not nm.exists()
-        assert mock_rec.call_count == 4
+        assert project_rec.call_count == 1
+        assert mock_rec.call_count == 3
 
 
 def test_doctor_detects_valid_and_invalid_config(tmp_path: Path) -> None:

@@ -16,8 +16,17 @@ AGENT_ENV_VARS: tuple[str, ...] = (
     "CLAUDECODE",
     "CURSOR_AGENT",
     "CODEX_SANDBOX",
+    "CODEX_THREAD_ID",
+    "CODEX_CI",
     "GEMINI_CLI",
+    "ANTIGRAVITY_AGENT",
+    "COPILOT_CLI",
+    "QWEN_CODE",
+    "AUGMENT_AGENT",
+    "CLINE_ACTIVE",
+    "ROO_ACTIVE",
     "OPENCODE",
+    "OPENCODE_CLIENT",
     "AI_AGENT",
 )
 

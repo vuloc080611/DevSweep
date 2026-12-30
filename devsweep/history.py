@@ -299,7 +299,8 @@ def get_trash_restore_hint() -> str:
 def summarize_history(entries: list[SweepHistoryEntry]) -> dict[str, object]:
     """Compute lifetime savings statistics from history entries."""
     total_sweeps = len(entries)
-    total_items = sum(e.items_cleaned for e in entries)
+    # `purge` finishes a cleanup that was already counted when its folders were moved aside.
+    total_items = sum(e.items_cleaned for e in entries if e.command != "purge")
     total_freed = sum(e.freed_bytes for e in entries)
     biggest = max(entries, key=lambda e: e.freed_bytes) if entries else None
 

@@ -31,12 +31,14 @@ from devsweep.cleaner import delete_folders
 from devsweep.cli_common import (
     choose_mode,
     emit_report,
+    record_cleanup,
     resolve_console,
     resolve_quiet,
     run_scan,
     show_safety_notices,
     stop_if_agent,
 )
+from devsweep.cli_plan import register as register_plan_commands
 from devsweep.config import (
     get_user_config_path,
     load_config,
@@ -114,8 +116,6 @@ from devsweep.models import (
     SCHEMA_VERSION,
     CleanMode,
     CleanupStatus,
-    DeleteResult,
-    SweepHistoryEntry,
 )
 from devsweep.providers import create_default_registry
 from devsweep.recommend import build_cleanup_recommendations
@@ -218,6 +218,7 @@ app.add_typer(docker_app, name="docker")
 app.add_typer(global_app, name="global")
 app.add_typer(config_app, name="config")
 app.add_typer(history_app, name="history")
+register_plan_commands(app)
 
 
 def _resolve_format(
@@ -251,26 +252,6 @@ def _mode_after_tui(mode: CleanMode, reversible: bool) -> CleanMode:
     if not reversible:
         return CleanMode.PERMANENT
     return CleanMode.HOLD if mode is CleanMode.PERMANENT else mode
-
-
-def record_cleanup(command: str, result: DeleteResult) -> SweepHistoryEntry | None:
-    """Write a cleanup to history. Only space that really came back counts as freed."""
-    freed = result.freed_bytes
-    if result.mode is CleanMode.HOLD:
-        freed = 0
-    elif result.disk_freed_bytes is not None:
-        freed = result.disk_freed_bytes
-    return record_sweep(
-        command=command,
-        items_cleaned=result.deleted_count,
-        freed_bytes=freed,
-        used_trash=result.used_trash,
-        status=result.status,
-        failed_count=result.failed_count,
-        skipped_count=result.skipped_count,
-        items=result.records,
-        hold_id=result.hold_id,
-    )
 
 
 def _version_callback(value: bool) -> None:

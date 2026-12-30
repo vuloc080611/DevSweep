@@ -2101,7 +2101,7 @@ def show_history_table(
         border_style="bright_black",
         expand=False,
     )
-    table.add_column("Cleanup ID", style="bold cyan", no_wrap=True)
+    table.add_column("Cleanup ID", style="bold cyan", no_wrap=True, min_width=12)
     table.add_column("Timestamp", style="dim", no_wrap=True)
     table.add_column("Command", style="white", no_wrap=True)
     table.add_column("Status", no_wrap=True)

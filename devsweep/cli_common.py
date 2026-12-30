@@ -28,7 +28,14 @@ from devsweep.display import (
     sort_scan_results,
 )
 from devsweep.errors import ExitCode
-from devsweep.models import CleanMode, RiskLevel, ScanResult
+from devsweep.history import record_sweep
+from devsweep.models import (
+    CleanMode,
+    DeleteResult,
+    RiskLevel,
+    ScanResult,
+    SweepHistoryEntry,
+)
 from devsweep.risk import classify_folder_risk, filter_by_max_risk, parse_risk_level
 from devsweep.scanner import (
     expand_scan_roots,
@@ -106,6 +113,26 @@ def stop_if_agent(console: Console) -> None:
     if refusal is not None:
         console.print(Text(refusal, style="bold yellow"))
         raise typer.Exit(code=int(ExitCode.USAGE_ERROR))
+
+
+def record_cleanup(command: str, result: DeleteResult) -> SweepHistoryEntry | None:
+    """Write a cleanup to history. Only space that really came back counts as freed."""
+    freed = result.freed_bytes
+    if result.mode is CleanMode.HOLD:
+        freed = 0
+    elif result.disk_freed_bytes is not None:
+        freed = result.disk_freed_bytes
+    return record_sweep(
+        command=command,
+        items_cleaned=result.deleted_count,
+        freed_bytes=freed,
+        used_trash=result.used_trash,
+        status=result.status,
+        failed_count=result.failed_count,
+        skipped_count=result.skipped_count,
+        items=result.records,
+        hold_id=result.hold_id,
+    )
 
 
 def _needs_a_look(item: ScanResult, cfg: DevSweepConfig) -> bool:
